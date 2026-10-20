@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -170,7 +171,14 @@ func (b *EPBSBuilder) UnmarshalJSON(input []byte) error {
 	if err := validateEPBSBuilderURL(data.URL); err != nil {
 		return err
 	}
-	authData, err := parseEPBSAuthData(data.AuthData)
+	var authData []byte
+	var err error
+	// JSON keys match case-insensitively, so a non-empty value also counts as present.
+	if _, exists := fields["auth_data"]; exists || data.AuthData != "" {
+		authData, err = parseEPBSAuthData(data.AuthData)
+	} else {
+		authData, err = defaultEPBSAuthData(data.URL)
+	}
 	if err != nil {
 		return err
 	}
@@ -231,6 +239,46 @@ func parseEPBSAuthData(input string) ([]byte, error) {
 	}
 
 	return data, nil
+}
+
+// defaultEPBSAuthData derives authorization data from the builder URL, per the builder-specs
+// Gloas "Default auth data" rule: the lowercased ASCII hostname, with IPv6 literals compressed
+// in brackets using hexadecimal groups only.
+func defaultEPBSAuthData(input string) ([]byte, error) {
+	parsed, err := url.Parse(input)
+	if err != nil {
+		return nil, errors.New("direct builder URL is invalid")
+	}
+	host := parsed.Hostname()
+	if host == "" {
+		return nil, errors.New("direct builder URL has no hostname; set auth_data")
+	}
+	if !strings.Contains(host, ":") {
+		// Check before lowercasing, which maps some non-ASCII runes to ASCII.  This also rejects
+		// percent-encoded hosts, which Go decodes and the spec's reference keeps.
+		for _, c := range host {
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '.' && c != '_' {
+				return nil, errors.New("direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data")
+			}
+		}
+
+		return []byte(strings.ToLower(host)), nil
+	}
+
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return nil, errors.New("direct builder URL is invalid")
+	}
+	if addr.Zone() != "" {
+		return nil, errors.New("direct builder URL hostname is an IPv6 address with a zone; set auth_data")
+	}
+	if addr.Is4In6() {
+		// The netip package writes IPv4-mapped addresses in mixed notation, which the spec forbids.
+		b := addr.As16()
+		return fmt.Appendf(nil, "[::ffff:%x:%x]", uint16(b[12])<<8|uint16(b[13]), uint16(b[14])<<8|uint16(b[15])), nil
+	}
+
+	return []byte("[" + addr.String() + "]"), nil
 }
 
 func parseEPBSBuilderPubkeys(input *[]string) ([]phase0.BLSPubKey, error) {

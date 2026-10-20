@@ -1,6 +1,7 @@
 1.14.0-beta.3:
   - rename "source" label to "builder_type" for vouch_beaconblockproposal_process_gloas_selections_total
   - report a payload attestation no-data error on the last attempt as outcome "no_data", not "failed"; see docs/metrics/prometheus.md for details
+  - direct-builder entries may omit auth_data, which then defaults to the builder URL hostname as builder-specs defines
 
 1.14.0-beta.2:
   - add builderconfig.fallback-fee-recipient and builderconfig.log-results, each taking the blockrelay value when not set; log-results has no effect yet

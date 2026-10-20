@@ -121,3 +121,76 @@ func TestEPBSBuilderConfigValidation(t *testing.T) {
 		require.NotContains(t, err.Error(), "deadbeef")
 	})
 }
+
+func TestEPBSBuilderDefaultAuthData(t *testing.T) {
+	validPubkey := "0x" + strings.Repeat("11", 48)
+	builder := func(url string) []byte {
+		return fmt.Appendf(nil, `{"url":%q,"builder_pubkeys":[%q],"max_execution_payment":"0"}`, url, validPubkey)
+	}
+
+	tests := []struct {
+		name     string
+		url      string
+		authData string
+		err      string
+	}{
+		{name: "TrailingSlash", url: "https://builder.example.com/", authData: "builder.example.com"},
+		{name: "CasePortPathQuery", url: "HTTPS://Builder.Example.com:443/bids?x=1", authData: "builder.example.com"},
+		{name: "Port", url: "https://builder.example.com:8080", authData: "builder.example.com"},
+		{name: "Userinfo", url: "https://user:pw@builder.example.com/", authData: "builder.example.com"},
+		{name: "Fragment", url: "https://builder.example.com/#frag", authData: "builder.example.com"},
+		{name: "IPv4", url: "https://10.0.0.5:18550/eth/v1/builder", authData: "10.0.0.5"},
+		{name: "IPv6", url: "https://[0:0:0:0:0:0:0:1]:8443/", authData: "[::1]"},
+		{name: "IPv6Upper", url: "https://[2001:DB8:0:0:1:0:0:1]/", authData: "[2001:db8::1:0:0:1]"},
+		{name: "IPv4MappedIPv6", url: "https://[::ffff:192.0.2.1]/", authData: "[::ffff:c000:201]"},
+		{name: "IDNPunycode", url: "https://XN--Bcher-kva.example/", authData: "xn--bcher-kva.example"},
+		{name: "IDNUnicode", url: "https://bücher.example/", err: "direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data"},
+		{name: "IDNPercentEncoded", url: "https://b%C3%BCcher.example/", err: "direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data"},
+		{name: "IDNLowersToASCII", url: "https://\u212Aey.example/", err: "direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data"},
+		{name: "PercentEncoded", url: "https://a%25b.example/", err: "direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data"},
+		{name: "NoHostname", url: "https://:8080/", err: "direct builder URL has no hostname; set auth_data"},
+		{name: "IPv6Zone", url: "https://[fe80::1%25eth0]/", err: "direct builder URL hostname is an IPv6 address with a zone; set auth_data"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var parsed v2.EPBSBuilder
+			err := json.Unmarshal(builder(test.url), &parsed)
+			if test.err != "" {
+				require.EqualError(t, err, test.err)
+
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []byte(test.authData), parsed.AuthData)
+		})
+	}
+
+	t.Run("ExplicitWins", func(t *testing.T) {
+		input := fmt.Appendf(nil, `{"url":"https://builder.example.com/","auth_data":"0xdeadbeef","builder_pubkeys":[%q],"max_execution_payment":"0"}`, validPubkey)
+		var parsed v2.EPBSBuilder
+		require.NoError(t, json.Unmarshal(input, &parsed))
+		require.Equal(t, []byte{0xde, 0xad, 0xbe, 0xef}, parsed.AuthData)
+	})
+
+	t.Run("ExplicitCaseVariantKeyWins", func(t *testing.T) {
+		input := fmt.Appendf(nil, `{"url":"https://builder.example.com/","AUTH_DATA":"0xdeadbeef","builder_pubkeys":[%q],"max_execution_payment":"0"}`, validPubkey)
+		var parsed v2.EPBSBuilder
+		require.NoError(t, json.Unmarshal(input, &parsed))
+		require.Equal(t, []byte{0xde, 0xad, 0xbe, 0xef}, parsed.AuthData)
+	})
+
+	t.Run("NullRejected", func(t *testing.T) {
+		input := fmt.Appendf(nil, `{"url":"https://builder.example.com/","auth_data":null,"builder_pubkeys":[%q],"max_execution_payment":"0"}`, validPubkey)
+		var parsed v2.EPBSBuilder
+		require.EqualError(t, json.Unmarshal(input, &parsed), "direct builder authorization data is missing")
+	})
+
+	t.Run("OutputRedacted", func(t *testing.T) {
+		var parsed v2.EPBSBuilder
+		require.NoError(t, json.Unmarshal(builder("https://builder.example.com/"), &parsed))
+		output, err := json.Marshal(&parsed)
+		require.NoError(t, err)
+		require.Contains(t, string(output), `"auth_data":"redacted"`)
+	})
+}
