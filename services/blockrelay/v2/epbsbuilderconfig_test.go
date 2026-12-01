@@ -124,9 +124,9 @@ func TestEPBSBuilderConfigValidation(t *testing.T) {
 
 func TestEPBSBuilderDefaultAuthData(t *testing.T) {
 	validPubkey := "0x" + strings.Repeat("11", 48)
-	// authField is an optional `"key":value,` prefix for the remaining fields.
-	builder := func(url string, authField string) []byte {
-		return fmt.Appendf(nil, `{"url":%q,%s"builder_pubkeys":[%q],"max_execution_payment":"0"}`, url, authField, validPubkey)
+	// fieldPrefix is an optional `"key":value,` prefix for the remaining fields.
+	builder := func(url string, fieldPrefix string) []byte {
+		return fmt.Appendf(nil, `{"url":%q,%s"builder_pubkeys":[%q],"max_execution_payment":"0"}`, url, fieldPrefix, validPubkey)
 	}
 
 	tests := []struct {
@@ -149,7 +149,7 @@ func TestEPBSBuilderDefaultAuthData(t *testing.T) {
 		{name: "IDNUnicode", url: "https://bücher.example/", err: "direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data"},
 		{name: "IDNPercentEncoded", url: "https://b%C3%BCcher.example/", err: "direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data"},
 		{name: "IDNLowersToASCII", url: "https://\u212Aey.example/", err: "direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data"},
-		{name: "PercentEncoded", url: "https://a%25b.example/", err: "direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data"},
+		{name: "PercentEncoded", url: "https://a%25b.example/", err: "direct builder URL hostname is percent-encoded; set auth_data"},
 		{name: "UnmatchedBracket", url: "https://builder.example]/", err: "direct builder URL is invalid"},
 		{name: "NoHostname", url: "https://:8080/", err: "direct builder URL has no hostname; set auth_data"},
 		{name: "IPv6Zone", url: "https://[fe80::1%25eth0]/", err: "direct builder URL hostname is an IPv6 address with a zone; set auth_data"},
@@ -180,6 +180,9 @@ func TestEPBSBuilderDefaultAuthData(t *testing.T) {
 		{name: "NullRejected", field: `"auth_data":null`, err: "direct builder authorization data is missing"},
 		{name: "CaseVariantNullRejected", field: `"AUTH_DATA":null`, err: "direct builder authorization data is missing"},
 		{name: "CaseVariantEmptyRejected", field: `"Auth_Data":""`, err: "direct builder authorization data is missing"},
+		{name: "MisspeltKeyRejected", field: `"auth-data":"0xdeadbeef"`, err: "direct builder has an unknown field"},
+		{name: "CamelCaseKeyRejected", field: `"authData":"0xdeadbeef"`, err: "direct builder has an unknown field"},
+		{name: "OtherUnknownKeyRejected", field: `"min_bids":"1"`, err: "direct builder has an unknown field"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var parsed v2.EPBSBuilder
