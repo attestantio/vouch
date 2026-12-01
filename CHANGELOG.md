@@ -1,6 +1,8 @@
 1.14.0-beta.3:
   - rename "source" label to "builder_type" for vouch_beaconblockproposal_process_gloas_selections_total
   - report a payload attestation no-data error on the last attempt as outcome "no_data", not "failed"; see docs/metrics/prometheus.md for details
+  - discard a builder-won gloas proposal whose bid does not pay the fee recipient Vouch published in its proposer preferences for the slot, logging both addresses; the strategy falls back to another proposal as for other invalid responses
+  - discard a builder-won gloas proposal whose builder is outside the non-empty builder_pubkeys of the entry its Eth-Builder-Url names, resolving the builder index through the beacon node's builders endpoint; a failed lookup also discards it, except on a beacon node without the builders route, which logs a warning
 
 1.14.0-beta.2:
   - add builderconfig.fallback-fee-recipient and builderconfig.log-results, each taking the blockrelay value when not set; log-results has no effect yet
