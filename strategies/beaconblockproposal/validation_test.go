@@ -456,7 +456,10 @@ func validateBuilderBidKey(builders *buildersProvider) error {
 }
 
 func TestValidateBuilderBidKey(t *testing.T) {
-	const builderURL = "https://builder.example"
+	const (
+		builderURL          = "https://builder.example"
+		routeMissingWarning = "Beacon node has no builders route; accepting builder-won bid without checking its builder key"
+	)
 	tests := []struct {
 		name      string
 		entries   []*gloas.BuilderEntry
@@ -689,12 +692,12 @@ func TestValidateBuilderBidKey(t *testing.T) {
 			if test.warning != 0 {
 				require.True(t, capture.HasLog(map[string]any{
 					"level":         "warn",
-					"message":       "Beacon node has no builders route; accepting builder-won bid without checking its builder key",
+					"message":       routeMissingWarning,
 					"builder_index": uint64(1),
 					"status_code":   test.warning,
 				}))
 			} else {
-				require.False(t, capture.HasLog(map[string]any{"message": "Beacon node has no builders route; accepting builder-won bid without checking its builder key"}))
+				require.False(t, capture.HasLog(map[string]any{"message": routeMissingWarning}))
 			}
 			if test.err != "" {
 				require.EqualError(t, err, test.err)
@@ -713,11 +716,16 @@ func TestValidateBuilderBidKey(t *testing.T) {
 		})
 	}
 
+	t.Run("NilResponse", func(t *testing.T) {
+		builders := &buildersProvider{err: errors.New("unexpected lookup")}
+		opts := &api.EPBSProposalOpts{Slot: 64, BuilderConfig: &gloas.BuilderConfig{Builders: []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)}}}
+		require.NoError(t, beaconblockproposal.ValidateBuilderBidKey(context.Background(), zerolog.Nop(), builders, opts, nil))
+		require.Empty(t, builders.calls)
+	})
 	t.Run("NilProposal", func(t *testing.T) {
 		builders := &buildersProvider{err: errors.New("unexpected lookup")}
 		opts := &api.EPBSProposalOpts{Slot: 64, BuilderConfig: &gloas.BuilderConfig{Builders: []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)}}}
-		require.NoError(t, beaconblockproposal.ValidateBuilderBidKey(context.Background(), zerolog.Nop(), builders, opts, &api.Response[*api.VersionedEPBSProposal]{Data: nil, Metadata: map[string]any{"Eth-Builder-Url": builderURL}}))
-		require.NoError(t, beaconblockproposal.ValidateBuilderBidKey(context.Background(), zerolog.Nop(), builders, opts, nil))
+		require.NoError(t, beaconblockproposal.ValidateBuilderBidKey(context.Background(), zerolog.Nop(), builders, opts, &api.Response[*api.VersionedEPBSProposal]{Metadata: map[string]any{"Eth-Builder-Url": builderURL}}))
 		require.Empty(t, builders.calls)
 	})
 	t.Run("NoBuilderConfig", func(t *testing.T) {
