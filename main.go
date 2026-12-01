@@ -1672,6 +1672,7 @@ func selectProposalProvider(ctx context.Context,
 		proposalProvider = &readinessGatedProposalProvider{
 			MultiForkProposalProvider: provider,
 			providerReadiness:         providerReadiness,
+			builderLookupTimeout:      util.Timeout("strategies.beaconblockproposal"),
 		}
 	}
 
@@ -1684,6 +1685,9 @@ type readinessGatedProposalProvider struct {
 	eth2client.MultiForkProposalProvider
 
 	providerReadiness proposerpreferences.ProviderReadiness
+	// builderLookupTimeout bounds the builder key lookup, which the beacon node client alone
+	// bounds only by its own, much longer, timeout.
+	builderLookupTimeout time.Duration
 }
 
 // EPBSProposal obtains an ePBS proposal, rejecting a builder-backed bid until every endpoint
@@ -1705,7 +1709,9 @@ func (p *readinessGatedProposalProvider) EPBSProposal(ctx context.Context,
 		return nil, err
 	}
 	builders, _ := p.MultiForkProposalProvider.(eth2client.BuildersProvider)
-	if err := beaconblockproposal.ValidateBuilderBidKey(ctx, log, builders, opts, response); err != nil {
+	lookupCtx, cancel := context.WithTimeout(ctx, p.builderLookupTimeout)
+	defer cancel()
+	if err := beaconblockproposal.ValidateBuilderBidKey(lookupCtx, log, builders, opts, response); err != nil {
 		return nil, err
 	}
 

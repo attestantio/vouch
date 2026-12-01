@@ -529,6 +529,7 @@ func TestSimpleProposalProviderGatesBuilderBidsOnReadiness(t *testing.T) {
 		feeRecipient bellatrix.ExecutionAddress
 		builderKey   phase0.BLSPubKey
 		buildersErr  error
+		stalled      bool
 		err          string
 	}{
 		{
@@ -552,6 +553,13 @@ func TestSimpleProposalProviderGatesBuilderBidsOnReadiness(t *testing.T) {
 			ready:        true,
 			buildersErr:  errors.New("connection refused"),
 			err:          "failed to look up the builder of a builder-backed ePBS proposal: builder 1: connection refused",
+		},
+		{
+			name:         "BuilderBidBuildersLookupStalled",
+			builderIndex: 1,
+			ready:        true,
+			stalled:      true,
+			err:          "failed to look up the builder of a builder-backed ePBS proposal: builder 1: context deadline exceeded",
 		},
 		{
 			// A beacon node that predates the builders route must not stop the proposal.
@@ -618,7 +626,12 @@ func TestSimpleProposalProviderGatesBuilderBidsOnReadiness(t *testing.T) {
 
 				return &api.Response[*api.VersionedEPBSProposal]{Data: proposal, Metadata: map[string]any{"Eth-Builder-Url": "https://builder.example"}}, nil
 			}
-			proposalClient.BuildersFunc = func(_ context.Context, opts *api.BuildersOpts) (*api.Response[map[gloas.BuilderIndex]*apiv1.Builder], error) {
+			proposalClient.BuildersFunc = func(ctx context.Context, opts *api.BuildersOpts) (*api.Response[map[gloas.BuilderIndex]*apiv1.Builder], error) {
+				if test.stalled {
+					<-ctx.Done()
+
+					return nil, ctx.Err()
+				}
 				if test.buildersErr != nil {
 					return nil, test.buildersErr
 				}
@@ -630,6 +643,7 @@ func TestSimpleProposalProviderGatesBuilderBidsOnReadiness(t *testing.T) {
 				return &api.Response[map[gloas.BuilderIndex]*apiv1.Builder]{Data: data}, nil
 			}
 			viper.Set("strategies.beaconblockproposal.style", "simple")
+			viper.Set("strategies.beaconblockproposal.timeout", 50*time.Millisecond)
 			viper.Set("strategies.beaconblockproposal.beacon-node-addresses", []string{address})
 			knownClientsMu.Lock()
 			knownClients[address] = proposalClient
