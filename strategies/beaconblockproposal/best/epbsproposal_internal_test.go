@@ -20,7 +20,6 @@ import (
 
 	"github.com/attestantio/go-eth2-client/api"
 	"github.com/attestantio/vouch/strategies/beaconblockproposal"
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
 
@@ -59,7 +58,6 @@ func TestConsiderEPBSProposalUnknownValues(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			service := &Service{}
 			var selected *api.VersionedEPBSProposal
 			var selectedProvider string
 			proposals := make([]*api.VersionedEPBSProposal, len(test.values))
@@ -67,12 +65,10 @@ func TestConsiderEPBSProposalUnknownValues(t *testing.T) {
 			for index, value := range test.values {
 				proposals[index] = &api.VersionedEPBSProposal{ExecutionValue: value}
 				providers[index] = fmt.Sprintf("provider-%d", index)
-				selected, selectedProvider = service.considerEPBSProposal(
-					&api.EPBSProposalOpts{},
+				selected, selectedProvider = considerEPBSProposal(
 					&beaconblockproposal.ProviderOutcome{Provider: providers[index], Proposal: proposals[index]},
 					selected,
 					selectedProvider,
-					zerolog.Nop(),
 				)
 			}
 			require.Same(t, proposals[test.expected], selected)

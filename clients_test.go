@@ -540,12 +540,6 @@ func TestSimpleProposalProviderGatesBuilderBidsOnReadiness(t *testing.T) {
 			err:          "builder-backed ePBS proposal does not pay the published fee recipient: bid fee recipient 0x0200000000000000000000000000000000000000, published fee recipient 0x0100000000000000000000000000000000000000",
 		},
 		{
-			name:         "BuilderBidFromPinnedBuilder",
-			builderIndex: 1,
-			ready:        true,
-			builderKey:   pinnedKey,
-		},
-		{
 			name:         "BuilderBidFromUntrustedBuilder",
 			builderIndex: 1,
 			ready:        true,

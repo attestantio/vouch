@@ -16,10 +16,8 @@ package standard
 
 import (
 	"context"
-	"net/http"
 	"sync"
 
-	"github.com/attestantio/go-eth2-client/api"
 	"github.com/attestantio/go-eth2-client/spec/bellatrix"
 	"github.com/attestantio/go-eth2-client/spec/gloas"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
@@ -27,6 +25,7 @@ import (
 	"github.com/attestantio/vouch/services/proposerpreferences"
 	"github.com/attestantio/vouch/services/signer"
 	"github.com/attestantio/vouch/services/submitter"
+	"github.com/attestantio/vouch/util"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
 	zerologger "github.com/rs/zerolog/log"
@@ -363,7 +362,7 @@ func failedProviders(cached *cachedPreference, unsupported map[string]struct{}, 
 	for provider, err := range cached.outcomes {
 		if err != nil && cached.attempted[provider] != currentSlot {
 			_, stillUnsupported := unsupported[provider]
-			if routeMissingStatus(err) == 0 || !stillUnsupported || cached.attemptedEpoch[provider] != currentEpoch {
+			if util.RouteMissingStatus(err) == 0 || !stillUnsupported || cached.attemptedEpoch[provider] != currentEpoch {
 				providers = append(providers, provider)
 			}
 		}
@@ -436,15 +435,6 @@ func (s *Service) abandonPublication(publication *publication) {
 	close(publication.complete)
 }
 
-// routeMissingStatus returns the status code if err shows the provider lacks the submission route, otherwise 0.
-func routeMissingStatus(err error) int {
-	var apiErr *api.Error
-	if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusMethodNotAllowed || apiErr.StatusCode == http.StatusNotImplemented) {
-		return apiErr.StatusCode
-	}
-	return 0
-}
-
 func (s *Service) recordSubmission(publication *publication, outcomes map[string]error) error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
@@ -466,7 +456,7 @@ func (s *Service) recordSubmission(publication *publication, outcomes map[string
 				s.log.Info().Str("provider", provider).Msg("Proposer preferences provider recovered")
 			}
 		} else {
-			if status := routeMissingStatus(err); status != 0 {
+			if status := util.RouteMissingStatus(err); status != 0 {
 				if _, unsupported := s.unsupported[provider]; !unsupported {
 					s.log.Warn().Str("provider", provider).Int("status_code", status).Msg("Proposer preferences provider does not support submission route")
 				}
