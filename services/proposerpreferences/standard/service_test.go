@@ -175,6 +175,7 @@ func TestReadyFeeRecipientIsThePublishedOne(t *testing.T) {
 	accounts, err := testutil.CreateTestWalletAndAccounts([]phase0.ValidatorIndex{3}, "0x25295f0d1d592a90b333e26e85149708208e9f8e8bc18f6c77bd62f8ad7a6866")
 	require.NoError(t, err)
 	service, err := standard.New(ctx,
+		standard.WithLogLevel(zerolog.Disabled),
 		standard.WithMonitor(nullmetrics.New()),
 		standard.WithSigner(&recordingSigner{signature: phase0.BLSSignature{0x01}}),
 		standard.WithSubmitter(&recordingSubmitter{outcomes: map[string]error{"accepted": nil}}),
@@ -801,6 +802,9 @@ func TestSignFailureDoesNotPinConfigForLaterSignature(t *testing.T) {
 	service, err := standard.New(ctx, standard.WithMonitor(nullmetrics.New()), standard.WithSigner(signer), standard.WithSubmitter(&recordingSubmitter{outcomes: map[string]error{"node": nil}}))
 	require.NoError(t, err)
 	require.Error(t, service.Publish(ctx, &proposerpreferences.Duty{DependentRoot: phase0.Root{1}, ProposalSlot: 64, ValidatorIndex: 3, Account: accounts[3], FeeRecipient: bellatrix.ExecutionAddress{2}, TargetGasLimit: 30_000_000}))
+	// The duty still names the abandoned preference, which was never published.
+	require.False(t, providerReady(service, "node", 64, 3))
+	require.False(t, providerReady(service, proposerpreferences.SimpleProvider, 64, 3))
 	signer.err = nil
 
 	require.NoError(t, service.Publish(ctx, &proposerpreferences.Duty{DependentRoot: phase0.Root{1}, ProposalSlot: 64, ValidatorIndex: 3, Account: accounts[3], FeeRecipient: bellatrix.ExecutionAddress{2}, TargetGasLimit: 31_000_000}))

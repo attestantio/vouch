@@ -17,7 +17,6 @@ package beaconblockproposal
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -29,6 +28,7 @@ import (
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/attestantio/vouch/services/beaconblockproposer"
 	"github.com/attestantio/vouch/services/proposerpreferences"
+	"github.com/attestantio/vouch/util"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
 )
@@ -200,13 +200,12 @@ func ValidateBuilderBidKey(ctx context.Context,
 	log zerolog.Logger,
 	builders client.BuildersProvider,
 	opts *api.EPBSProposalOpts,
-	proposal *api.VersionedEPBSProposal,
-	metadata map[string]any,
+	response *api.Response[*api.VersionedEPBSProposal],
 ) error {
-	if proposal == nil || proposal.Version != spec.DataVersionGloas || opts.BuilderConfig == nil {
+	if response == nil || response.Data == nil || response.Data.Version != spec.DataVersionGloas || opts.BuilderConfig == nil {
 		return nil
 	}
-	signedBid, err := EPBSProposalBid(proposal)
+	signedBid, err := EPBSProposalBid(response.Data)
 	if err != nil {
 		return err
 	}
@@ -214,7 +213,7 @@ func ValidateBuilderBidKey(ctx context.Context,
 		return nil
 	}
 	builderIndex := signedBid.Message.BuilderIndex
-	pinned := pinnedEntries(opts.BuilderConfig, metadata)
+	pinned := pinnedEntries(opts.BuilderConfig, response.Metadata)
 	if len(pinned) == 0 {
 		return nil
 	}
@@ -223,8 +222,8 @@ func ValidateBuilderBidKey(ctx context.Context,
 	}
 	// An index is reused only after its builder has exited and withdrawn, so the head state names
 	// the same builder as the proposal's parent for any bid that could be valid.
-	response, err := builders.Builders(ctx, &api.BuildersOpts{State: "head", Indices: []gloas.BuilderIndex{builderIndex}})
-	if status := routeMissingStatus(err); status != 0 {
+	buildersResponse, err := builders.Builders(ctx, &api.BuildersOpts{State: "head", Indices: []gloas.BuilderIndex{builderIndex}})
+	if status := util.RouteMissingStatus(err); status != 0 {
 		log.Warn().Uint64("builder_index", uint64(builderIndex)).Int("status_code", status).Msg("Beacon node has no builders route; accepting builder-won bid without checking its builder key")
 
 		return nil
@@ -232,8 +231,8 @@ func ValidateBuilderBidKey(ctx context.Context,
 	if err != nil {
 		return fmt.Errorf("%w: builder %d: %w", errBuilderLookupFailed, builderIndex, err)
 	}
-	builder, exists := response.Data[builderIndex]
-	if !exists || builder == nil || builder.Builder == nil {
+	builder := buildersResponse.Data[builderIndex]
+	if builder == nil || builder.Builder == nil {
 		return fmt.Errorf("%w: builder %d: not in the head state", errBuilderLookupFailed, builderIndex)
 	}
 	for _, entry := range pinned {
@@ -243,16 +242,6 @@ func ValidateBuilderBidKey(ctx context.Context,
 	}
 
 	return nil
-}
-
-// routeMissingStatus returns the status code if err shows the beacon node lacks the route, otherwise 0.
-func routeMissingStatus(err error) int {
-	var apiErr *api.Error
-	if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusMethodNotAllowed || apiErr.StatusCode == http.StatusNotImplemented) {
-		return apiErr.StatusCode
-	}
-
-	return 0
 }
 
 // pinnedEntries returns the entries with a non-empty builder_pubkeys that the response's

@@ -280,7 +280,7 @@ func (s *Service) gatherEPBSProposals(ctx context.Context,
 	for selection.responded+selection.errored+selection.timedOut+selection.softTimedOut != selection.requests {
 		select {
 		case response := <-selection.respCh:
-			s.considerEPBSResponse(selection, response, log)
+			s.considerEPBSResponse(selection, response)
 		case err := <-selection.errCh:
 			s.recordEPBSError(selection, err)
 		case <-softCtx.Done():
@@ -292,7 +292,7 @@ func (s *Service) gatherEPBSProposals(ctx context.Context,
 	for selection.responded+selection.errored+selection.timedOut != selection.requests {
 		select {
 		case response := <-selection.respCh:
-			s.considerEPBSResponse(selection, response, log)
+			s.considerEPBSResponse(selection, response)
 		case err := <-selection.errCh:
 			s.recordEPBSError(selection, err)
 		case <-ctx.Done():
@@ -306,20 +306,16 @@ func (s *Service) gatherEPBSProposals(ctx context.Context,
 // considerEPBSResponse folds a provider response into the running best proposal.
 func (s *Service) considerEPBSResponse(selection *epbsSelection,
 	response *beaconblockproposal.ProviderOutcome,
-	log zerolog.Logger,
 ) {
 	selection.responded++
 	delete(selection.pending, response.Provider)
 	previousBest := selection.proposal
-	selection.proposal, selection.provider = s.considerEPBSProposal(selection.opts, response, selection.proposal, selection.provider, log)
+	selection.proposal, selection.provider = considerEPBSProposal(response, selection.proposal, selection.provider)
 	if selection.proposal != previousBest {
 		// This response displaced the incumbent, so its metadata describes the new best.
 		selection.metadata = response.Metadata
 	}
 	response.Outcome = "accepted"
-	if response.RejectionReason != "" {
-		response.Outcome = "rejected"
-	}
 	beaconblockproposal.LogProviderOutcome(s.log, response)
 }
 
@@ -397,22 +393,11 @@ func epbsProposalRootString(proposal *api.VersionedEPBSProposal) string {
 	return proposalRoot.String()
 }
 
-// considerEPBSProposal updates the best proposal seen so far, ignoring builder-backed proposals
-// from providers without current preferences.
-func (s *Service) considerEPBSProposal(opts *api.EPBSProposalOpts,
-	response *beaconblockproposal.ProviderOutcome,
+// considerEPBSProposal updates the best proposal seen so far.
+func considerEPBSProposal(response *beaconblockproposal.ProviderOutcome,
 	bestProposal *api.VersionedEPBSProposal,
 	bestProvider string,
-	log zerolog.Logger,
 ) (*api.VersionedEPBSProposal, string) {
-	if err := beaconblockproposal.ValidateBuilderBidReadiness(s.providerReadiness, response.Provider, opts.Slot, response.Proposal); err != nil {
-		log.Warn().Str("provider", beaconblockproposer.StableProviderName(response.Provider)).Str("error", beaconblockproposer.SafeError(err, response.Provider)).Msg("Discarding builder-backed ePBS proposal")
-		response.Err = err
-		response.RejectionReason = beaconblockproposal.RejectionReason(err)
-
-		return bestProposal, bestProvider
-	}
-
 	if bestProposal == nil {
 		return response.Proposal, response.Provider
 	}
@@ -486,8 +471,12 @@ func (s *Service) epbsProposal(ctx context.Context,
 
 	err = beaconblockproposal.ValidateEPBSProposal(proposalResponse.Data, opts.IncludePayload)
 	if err == nil {
+		err = beaconblockproposal.ValidateBuilderBidReadiness(s.providerReadiness, name, opts.Slot, proposalResponse.Data)
+	}
+	if err == nil {
+		// The lookup runs here, in this provider's goroutine, so it cannot hold up selection.
 		builders, _ := provider.(eth2client.BuildersProvider)
-		err = beaconblockproposal.ValidateBuilderBidKey(ctx, log.With().Str("provider", beaconblockproposer.StableProviderName(name)).Logger(), builders, opts, proposalResponse.Data, proposalResponse.Metadata)
+		err = beaconblockproposal.ValidateBuilderBidKey(ctx, log.With().Str("provider", beaconblockproposer.StableProviderName(name)).Logger(), builders, opts, proposalResponse)
 	}
 	if err != nil {
 		outcome.Err = err

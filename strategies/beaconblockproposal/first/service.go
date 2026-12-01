@@ -304,7 +304,7 @@ func (s *Service) fetchEPBSProposal(ctx context.Context,
 				Provider:  name,
 				Proposal:  response.Data,
 				Metadata:  response.Metadata,
-				Err:       beaconblockproposal.ValidateBuilderBidKey(ctx, log, builders, &providerOpts, response.Data, response.Metadata),
+				Err:       beaconblockproposal.ValidateBuilderBidKey(ctx, log, builders, &providerOpts, response),
 			}, nil
 		},
 	)

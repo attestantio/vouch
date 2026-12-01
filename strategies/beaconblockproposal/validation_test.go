@@ -415,7 +415,7 @@ func builderEntry(url string, keys ...phase0.BLSPubKey) *gloas.BuilderEntry {
 func validateBuilderBidKey(builders *buildersProvider) error {
 	opts := &api.EPBSProposalOpts{Slot: 64, BuilderConfig: &gloas.BuilderConfig{Builders: []*gloas.BuilderEntry{builderEntry("https://builder.example", pinnedKey)}}}
 
-	return beaconblockproposal.ValidateBuilderBidKey(context.Background(), zerolog.Nop(), builders, opts, withoutPayload(1), map[string]any{"Eth-Builder-Url": "https://builder.example"})
+	return beaconblockproposal.ValidateBuilderBidKey(context.Background(), zerolog.Nop(), builders, opts, &api.Response[*api.VersionedEPBSProposal]{Data: withoutPayload(1), Metadata: map[string]any{"Eth-Builder-Url": "https://builder.example"}})
 }
 
 func TestValidateBuilderBidKey(t *testing.T) {
@@ -578,10 +578,34 @@ func TestValidateBuilderBidKey(t *testing.T) {
 			lookups:  1,
 		},
 		{
-			name:     "OtherMetadata",
+			name:     "EmptyURL",
 			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
 			builders: &buildersProvider{err: errors.New("unexpected lookup")},
-			metadata: map[string]any{"Eth-Builder-Url": "", "Eth-Builder-URL": 1, "Location": builderURL},
+			metadata: map[string]any{"Eth-Builder-Url": ""},
+		},
+		{
+			name:     "URLNotString",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{err: errors.New("unexpected lookup")},
+			metadata: map[string]any{"Eth-Builder-Url": 1},
+		},
+		{
+			name:     "URLInOtherMetadata",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{err: errors.New("unexpected lookup")},
+			metadata: map[string]any{"Location": builderURL},
+		},
+		{
+			name:     "UnparsableURL",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{err: errors.New("unexpected lookup")},
+			metadata: map[string]any{"Eth-Builder-Url": "https://[builder.example"},
+		},
+		{
+			name:     "OtherPath",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL+"/a", pinnedKey)},
+			builders: &buildersProvider{err: errors.New("unexpected lookup")},
+			metadata: map[string]any{"Eth-Builder-Url": builderURL + "/b"},
 		},
 		{
 			name:     "ServerError",
@@ -624,13 +648,17 @@ func TestValidateBuilderBidKey(t *testing.T) {
 			}
 
 			capture := logger.NewLogCapture()
-			err := beaconblockproposal.ValidateBuilderBidKey(context.Background(), zerologger.Logger, builders, opts, proposal, test.metadata)
-			require.Equal(t, test.warning != 0, capture.HasLog(map[string]any{
-				"level":         "warn",
-				"message":       "Beacon node has no builders route; accepting builder-won bid without checking its builder key",
-				"builder_index": uint64(1),
-				"status_code":   test.warning,
-			}))
+			err := beaconblockproposal.ValidateBuilderBidKey(context.Background(), zerologger.Logger, builders, opts, &api.Response[*api.VersionedEPBSProposal]{Data: proposal, Metadata: test.metadata})
+			if test.warning != 0 {
+				require.True(t, capture.HasLog(map[string]any{
+					"level":         "warn",
+					"message":       "Beacon node has no builders route; accepting builder-won bid without checking its builder key",
+					"builder_index": uint64(1),
+					"status_code":   test.warning,
+				}))
+			} else {
+				require.False(t, capture.HasLog(map[string]any{"message": "Beacon node has no builders route; accepting builder-won bid without checking its builder key"}))
+			}
 			if test.err != "" {
 				require.EqualError(t, err, test.err)
 			} else {
@@ -651,12 +679,13 @@ func TestValidateBuilderBidKey(t *testing.T) {
 	t.Run("NilProposal", func(t *testing.T) {
 		builders := &buildersProvider{err: errors.New("unexpected lookup")}
 		opts := &api.EPBSProposalOpts{Slot: 64, BuilderConfig: &gloas.BuilderConfig{Builders: []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)}}}
-		require.NoError(t, beaconblockproposal.ValidateBuilderBidKey(context.Background(), zerolog.Nop(), builders, opts, nil, map[string]any{"Eth-Builder-Url": builderURL}))
+		require.NoError(t, beaconblockproposal.ValidateBuilderBidKey(context.Background(), zerolog.Nop(), builders, opts, &api.Response[*api.VersionedEPBSProposal]{Data: nil, Metadata: map[string]any{"Eth-Builder-Url": builderURL}}))
+		require.NoError(t, beaconblockproposal.ValidateBuilderBidKey(context.Background(), zerolog.Nop(), builders, opts, nil))
 		require.Empty(t, builders.calls)
 	})
 	t.Run("NoBuilderConfig", func(t *testing.T) {
 		builders := &buildersProvider{err: errors.New("unexpected lookup")}
-		require.NoError(t, beaconblockproposal.ValidateBuilderBidKey(context.Background(), zerolog.Nop(), builders, &api.EPBSProposalOpts{Slot: 64}, withoutPayload(1), map[string]any{"Eth-Builder-Url": builderURL}))
+		require.NoError(t, beaconblockproposal.ValidateBuilderBidKey(context.Background(), zerolog.Nop(), builders, &api.EPBSProposalOpts{Slot: 64}, &api.Response[*api.VersionedEPBSProposal]{Data: withoutPayload(1), Metadata: map[string]any{"Eth-Builder-Url": builderURL}}))
 		require.Empty(t, builders.calls)
 	})
 }

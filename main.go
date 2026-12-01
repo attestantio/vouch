@@ -1705,7 +1705,7 @@ func (p *readinessGatedProposalProvider) EPBSProposal(ctx context.Context,
 		return nil, err
 	}
 	builders, _ := p.MultiForkProposalProvider.(eth2client.BuildersProvider)
-	if err := beaconblockproposal.ValidateBuilderBidKey(ctx, log, builders, opts, response.Data, response.Metadata); err != nil {
+	if err := beaconblockproposal.ValidateBuilderBidKey(ctx, log, builders, opts, response); err != nil {
 		return nil, err
 	}
 
