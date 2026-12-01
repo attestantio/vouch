@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/pkg/errors"
@@ -168,16 +169,22 @@ func (b *EPBSBuilder) UnmarshalJSON(input []byte) error {
 		return errors.New("direct builder boost factor must be an unsigned integer")
 	}
 
-	if err := validateEPBSBuilderURL(data.URL); err != nil {
+	builderURL, err := validateEPBSBuilderURL(data.URL)
+	if err != nil {
 		return err
 	}
 	var authData []byte
-	var err error
-	// JSON keys match case-insensitively, so a non-empty value also counts as present.
-	if _, exists := fields["auth_data"]; exists || data.AuthData != "" {
+	// JSON keys match case-insensitively, so any spelling of the key counts as present.
+	authDataPresent := false
+	for key := range fields {
+		if strings.EqualFold(key, "auth_data") {
+			authDataPresent = true
+		}
+	}
+	if authDataPresent {
 		authData, err = parseEPBSAuthData(data.AuthData)
 	} else {
-		authData, err = defaultEPBSAuthData(data.URL)
+		authData, err = defaultEPBSAuthData(builderURL)
 	}
 	if err != nil {
 		return err
@@ -205,19 +212,19 @@ func (b *EPBSBuilder) UnmarshalJSON(input []byte) error {
 	return nil
 }
 
-func validateEPBSBuilderURL(input string) error {
+func validateEPBSBuilderURL(input string) (*url.URL, error) {
 	if input == "" {
-		return errors.New("direct builder URL is missing")
+		return nil, errors.New("direct builder URL is missing")
 	}
 	if len([]byte(input)) > maxEPBSBuilderURLBytes {
-		return errors.New("direct builder URL exceeds 2048 bytes")
+		return nil, errors.New("direct builder URL exceeds 2048 bytes")
 	}
 	parsed, err := url.ParseRequestURI(input)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return errors.New("direct builder URL is invalid")
+		return nil, errors.New("direct builder URL is invalid")
 	}
 
-	return nil
+	return parsed, nil
 }
 
 func parseEPBSAuthData(input string) ([]byte, error) {
@@ -244,22 +251,22 @@ func parseEPBSAuthData(input string) ([]byte, error) {
 // defaultEPBSAuthData derives authorization data from the builder URL, per the builder-specs
 // Gloas "Default auth data" rule: the lowercased ASCII hostname, with IPv6 literals compressed
 // in brackets using hexadecimal groups only.
-func defaultEPBSAuthData(input string) ([]byte, error) {
-	parsed, err := url.Parse(input)
-	if err != nil {
-		return nil, errors.New("direct builder URL is invalid")
-	}
+func defaultEPBSAuthData(parsed *url.URL) ([]byte, error) {
 	host := parsed.Hostname()
 	if host == "" {
 		return nil, errors.New("direct builder URL has no hostname; set auth_data")
 	}
 	if !strings.Contains(host, ":") {
-		// Check before lowercasing, which maps some non-ASCII runes to ASCII.  This also rejects
-		// percent-encoded hosts, which Go decodes and the spec's reference keeps.
-		for _, c := range host {
-			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '.' && c != '_' {
+		// Check before lowercasing, which maps some non-ASCII runes to ASCII.  A '%' comes from a
+		// percent-encoded host, which Go decodes and the spec's reference keeps.
+		for i := range len(host) {
+			if host[i] >= utf8.RuneSelf || host[i] == '%' {
 				return nil, errors.New("direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data")
 			}
+		}
+		// Go accepts a stray bracket in a host name; the spec's reference rejects the URL.
+		if strings.ContainsAny(host, "[]") {
+			return nil, errors.New("direct builder URL is invalid")
 		}
 
 		return []byte(strings.ToLower(host)), nil
