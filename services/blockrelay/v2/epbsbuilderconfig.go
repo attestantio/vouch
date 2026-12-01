@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -57,6 +58,9 @@ type epbsBuilderConfigJSON struct {
 	BuilderBoostFactor *uint64         `json:"builder_boost_factor,omitempty"`
 	Builders           *[]*EPBSBuilder `json:"builders,omitempty"`
 }
+
+// epbsBuilderFields are the keys of epbsBuilderJSON.
+var epbsBuilderFields = []string{"url", "auth_data", "builder_pubkeys", "max_execution_payment", "min_bid", "builder_boost_factor"}
 
 type epbsBuilderJSON struct {
 	URL                 string    `json:"url"`
@@ -162,6 +166,17 @@ func (b *EPBSBuilder) UnmarshalJSON(input []byte) error {
 	if err := json.Unmarshal(input, &fields); err != nil {
 		return errors.Wrap(err, "invalid direct builder")
 	}
+	// JSON keys match case-insensitively.  An unknown key is rejected, so a misspelt auth_data
+	// cannot fall back to the default.  The error omits the key, which could be a swapped secret.
+	authDataPresent := false
+	for key := range fields {
+		if !slices.ContainsFunc(epbsBuilderFields, func(name string) bool { return strings.EqualFold(key, name) }) {
+			return errors.New("direct builder has an unknown field")
+		}
+		if strings.EqualFold(key, "auth_data") {
+			authDataPresent = true
+		}
+	}
 	if isNullField(fields, "min_bid") {
 		return errors.New("direct builder minimum bid must be a decimal string")
 	}
@@ -174,13 +189,6 @@ func (b *EPBSBuilder) UnmarshalJSON(input []byte) error {
 		return err
 	}
 	var authData []byte
-	// JSON keys match case-insensitively, so any spelling of the key counts as present.
-	authDataPresent := false
-	for key := range fields {
-		if strings.EqualFold(key, "auth_data") {
-			authDataPresent = true
-		}
-	}
 	if authDataPresent {
 		authData, err = parseEPBSAuthData(data.AuthData)
 	} else {
@@ -257,12 +265,15 @@ func defaultEPBSAuthData(parsed *url.URL) ([]byte, error) {
 		return nil, errors.New("direct builder URL has no hostname; set auth_data")
 	}
 	if !strings.Contains(host, ":") {
-		// Check before lowercasing, which maps some non-ASCII runes to ASCII.  A '%' comes from a
-		// percent-encoded host, which Go decodes and the spec's reference keeps.
+		// Check before lowercasing, which maps some non-ASCII runes to ASCII.
 		for i := range len(host) {
-			if host[i] >= utf8.RuneSelf || host[i] == '%' {
+			if host[i] >= utf8.RuneSelf {
 				return nil, errors.New("direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data")
 			}
+		}
+		// Go decodes a percent-encoded host, leaving a '%' from %25; the spec's reference keeps the escapes.
+		if strings.Contains(host, "%") {
+			return nil, errors.New("direct builder URL hostname is percent-encoded; set auth_data")
 		}
 		// Go accepts a stray bracket in a host name; the spec's reference rejects the URL.
 		if strings.ContainsAny(host, "[]") {
