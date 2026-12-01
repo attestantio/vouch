@@ -78,10 +78,6 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The controller applies its override to pre-Gloas slots only.
-	if parameters.maxAttestationDelay != 0 {
-		preGloasAttestationDelay = parameters.maxAttestationDelay
-	}
 	// A pool check at or after the end of the slot is too late to take over.  Only check slots
 	// that can still occur.
 	if parameters.chainTime.CurrentEpoch() < gloasForkEpoch && preGloasAttestationDelay+parameters.attesterDelay >= slotDuration {
