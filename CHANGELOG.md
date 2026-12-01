@@ -1,4 +1,6 @@
 dev:
+  - discard a builder-won gloas proposal whose bid does not pay the fee recipient Vouch published in its proposer preferences for the slot, logging both addresses; the strategy falls back to another proposal as for other invalid responses
+  - discard a builder-won gloas proposal whose builder is outside the non-empty builder_pubkeys of the entry its Eth-Builder-Url names, resolving the builder index through the beacon node's builders endpoint; a failed lookup also discards it, except on a beacon node without the builders route, which logs a warning
   - wait from the gloas attestation deadline on gloas slots in static-delay multi-instance, rather than from the pre-gloas one; align the pre-gloas deadline with the controller, including controller.max-attestation-delay, and refuse to start when gloas is scheduled and SLOT_DURATION_MS differs from SECONDS_PER_SLOT
   - refuse to start static-delay multi-instance when the attestation deadline plus multiinstance.static-delay.attester-delay reaches the end of the slot, where a takeover attestation would always be late
   - update golang.org/x/net to v0.62.0 to pick up the golang.org/x/net/html denial-of-service fix (CVE-2026-78661)

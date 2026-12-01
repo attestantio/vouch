@@ -406,7 +406,8 @@ func (s *Service) considerEPBSProposal(opts *api.EPBSProposalOpts,
 	log zerolog.Logger,
 ) (*api.VersionedEPBSProposal, string) {
 	if err := beaconblockproposal.ValidateBuilderBidReadiness(s.providerReadiness, response.Provider, opts.Slot, response.Proposal); err != nil {
-		log.Warn().Str("provider", beaconblockproposer.StableProviderName(response.Provider)).Msg("Discarding builder-backed ePBS proposal from provider without current preferences")
+		log.Warn().Str("provider", beaconblockproposer.StableProviderName(response.Provider)).Str("error", beaconblockproposer.SafeError(err, response.Provider)).Msg("Discarding builder-backed ePBS proposal")
+		response.Err = err
 		response.RejectionReason = beaconblockproposal.RejectionReason(err)
 
 		return bestProposal, bestProvider
@@ -483,7 +484,12 @@ func (s *Service) epbsProposal(ctx context.Context,
 	outcome.Proposal = proposalResponse.Data
 	outcome.Metadata = proposalResponse.Metadata
 
-	if err := beaconblockproposal.ValidateEPBSProposal(proposalResponse.Data, opts.IncludePayload); err != nil {
+	err = beaconblockproposal.ValidateEPBSProposal(proposalResponse.Data, opts.IncludePayload)
+	if err == nil {
+		builders, _ := provider.(eth2client.BuildersProvider)
+		err = beaconblockproposal.ValidateBuilderBidKey(ctx, log.With().Str("provider", beaconblockproposer.StableProviderName(name)).Logger(), builders, opts, proposalResponse.Data, proposalResponse.Metadata)
+	}
+	if err != nil {
 		outcome.Err = err
 		outcome.Outcome = "rejected"
 		outcome.RejectionReason = beaconblockproposal.RejectionReason(err)

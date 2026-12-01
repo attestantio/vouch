@@ -137,36 +137,39 @@ func (s *Service) FlushConfigChangeWarnings() {
 	clear(s.firstApplied)
 }
 
-// ProviderReady reports whether provider has accepted the current preference for a proposal duty.
-// Callers ask only about builder-backed proposals, so a false answer is recorded as a rejected builder bid.
-func (s *Service) ProviderReady(provider string, proposalSlot phase0.Slot, validatorIndex phase0.ValidatorIndex) bool {
+// ReadyFeeRecipient returns the fee recipient of the current preference for a proposal duty, and
+// whether provider has accepted that preference.
+// Callers ask only about builder-backed proposals, so an unready answer is recorded as a rejected builder bid.
+func (s *Service) ReadyFeeRecipient(provider string, proposalSlot phase0.Slot, validatorIndex phase0.ValidatorIndex) (bellatrix.ExecutionAddress, bool) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 
-	if s.providerReady(provider, proposalSlot, validatorIndex) {
-		return true
+	preferences, ready := s.providerReady(provider, proposalSlot, validatorIndex)
+	if ready {
+		return preferences.FeeRecipient, true
 	}
 	monitorProposerPreferencesProvider(provider, "builder_bid_rejected")
 
-	return false
+	return bellatrix.ExecutionAddress{}, false
 }
 
-// providerReady reports readiness.  The caller holds s.mutex.
-func (s *Service) providerReady(provider string, proposalSlot phase0.Slot, validatorIndex phase0.ValidatorIndex) bool {
+// providerReady returns the current preference for a proposal duty and whether provider has
+// accepted it.  The caller holds s.mutex.
+func (s *Service) providerReady(provider string, proposalSlot phase0.Slot, validatorIndex phase0.ValidatorIndex) (gloas.ProposerPreferences, bool) {
 	preferences, exists := s.current[preferenceDuty{proposalSlot: proposalSlot, validatorIndex: validatorIndex}]
 	if !exists {
-		return false
+		return gloas.ProposerPreferences{}, false
 	}
 	cached, exists := s.cache[preferences]
 	if !exists {
-		return false
+		return gloas.ProposerPreferences{}, false
 	}
 	if provider == proposerpreferences.SimpleProvider {
-		return cached.published
+		return preferences, cached.published
 	}
 	_, exists = cached.accepted[provider]
 
-	return exists
+	return preferences, exists
 }
 
 // UpdateDependentRoot updates the authoritative root for proposer duties in the supplied slot range.

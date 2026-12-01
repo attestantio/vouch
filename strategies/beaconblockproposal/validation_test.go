@@ -14,11 +14,15 @@
 package beaconblockproposal_test
 
 import (
+	"context"
 	"errors"
 	"math"
+	"net/http"
 	"testing"
 
+	client "github.com/attestantio/go-eth2-client"
 	"github.com/attestantio/go-eth2-client/api"
+	apiv1 "github.com/attestantio/go-eth2-client/api/v1"
 	apiv1gloas "github.com/attestantio/go-eth2-client/api/v1/gloas"
 	"github.com/attestantio/go-eth2-client/spec"
 	"github.com/attestantio/go-eth2-client/spec/bellatrix"
@@ -26,22 +30,26 @@ import (
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/attestantio/vouch/services/proposerpreferences"
 	"github.com/attestantio/vouch/strategies/beaconblockproposal"
+	"github.com/attestantio/vouch/testing/logger"
+	"github.com/rs/zerolog"
+	zerologger "github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 )
 
 type providerReadiness struct {
-	ready    bool
-	provider string
-	slot     phase0.Slot
-	index    phase0.ValidatorIndex
+	ready        bool
+	feeRecipient bellatrix.ExecutionAddress
+	provider     string
+	slot         phase0.Slot
+	index        phase0.ValidatorIndex
 }
 
-func (p *providerReadiness) ProviderReady(provider string, slot phase0.Slot, index phase0.ValidatorIndex) bool {
+func (p *providerReadiness) ReadyFeeRecipient(provider string, slot phase0.Slot, index phase0.ValidatorIndex) (bellatrix.ExecutionAddress, bool) {
 	p.provider = provider
 	p.slot = slot
 	p.index = index
 
-	return p.ready
+	return p.feeRecipient, p.ready
 }
 
 func gloasBlock(builderIndex gloas.BuilderIndex) *gloas.BeaconBlock {
@@ -232,9 +240,28 @@ func TestValidateBuilderBidReadiness(t *testing.T) {
 		},
 		{
 			name:      "BuilderReady",
-			readiness: &providerReadiness{ready: true},
+			readiness: &providerReadiness{ready: true, feeRecipient: bellatrix.ExecutionAddress{0x01}},
 			proposal:  withoutPayload(1),
 			checked:   true,
+		},
+		{
+			name:      "BuilderOtherFeeRecipient",
+			readiness: &providerReadiness{ready: true, feeRecipient: bellatrix.ExecutionAddress{0x02}},
+			proposal:  withoutPayload(1),
+			err:       "builder-backed ePBS proposal does not pay the published fee recipient: bid fee recipient 0x0100000000000000000000000000000000000000, published fee recipient 0x0200000000000000000000000000000000000000",
+			checked:   true,
+		},
+		{
+			name:      "BuilderWithPayloadOtherFeeRecipient",
+			readiness: &providerReadiness{ready: true, feeRecipient: bellatrix.ExecutionAddress{0x02}},
+			proposal:  withPayload(1),
+			err:       "builder-backed ePBS proposal does not pay the published fee recipient: bid fee recipient 0x0100000000000000000000000000000000000000, published fee recipient 0x0200000000000000000000000000000000000000",
+			checked:   true,
+		},
+		{
+			name:      "SelfBuildOtherFeeRecipient",
+			readiness: &providerReadiness{ready: true, feeRecipient: bellatrix.ExecutionAddress{0x02}},
+			proposal:  withoutPayload(gloas.BuilderIndexSelfBuild),
 		},
 		{
 			name:      "BuilderUnready",
@@ -291,9 +318,10 @@ func TestRejectionReason(t *testing.T) {
 	zeroFeeRecipient := withoutPayload(1)
 	zeroFeeRecipient.Gloas.Body.SignedExecutionPayloadBid.Message.FeeRecipient = bellatrix.ExecutionAddress{}
 	tests := []struct {
-		name     string
-		proposal *api.VersionedEPBSProposal
-		reason   string
+		name      string
+		proposal  *api.VersionedEPBSProposal
+		readiness *providerReadiness
+		reason    string
 	}{
 		{name: "Nil", reason: "empty_response"},
 		{name: "Malformed", proposal: &api.VersionedEPBSProposal{Version: spec.DataVersionGloas}, reason: "malformed_proposal"},
@@ -301,18 +329,25 @@ func TestRejectionReason(t *testing.T) {
 		{name: "BuilderPayloadIncluded", proposal: withPayload(1), reason: "builder_payload_included"},
 		{name: "RequestedPayloadMissing", proposal: withoutPayload(gloas.BuilderIndexSelfBuild), reason: "requested_payload_missing"},
 		{name: "ProviderNotReady", proposal: withoutPayload(1), reason: "provider_preferences_not_ready"},
+		{name: "FeeRecipientMismatch", proposal: withoutPayload(1), readiness: &providerReadiness{ready: true}, reason: "fee_recipient_mismatch"},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			err := beaconblockproposal.ValidateEPBSProposal(test.proposal, &includePayload)
 			if err == nil {
-				err = beaconblockproposal.ValidateBuilderBidReadiness(&providerReadiness{}, "provider", 1, test.proposal)
+				readiness := test.readiness
+				if readiness == nil {
+					readiness = &providerReadiness{}
+				}
+				err = beaconblockproposal.ValidateBuilderBidReadiness(readiness, "provider", 1, test.proposal)
 			}
 			require.Error(t, err)
 			require.Equal(t, test.reason, beaconblockproposal.RejectionReason(err))
 		})
 	}
+	require.Equal(t, "untrusted_builder", beaconblockproposal.RejectionReason(validateBuilderBidKey(&buildersProvider{keys: map[gloas.BuilderIndex]phase0.BLSPubKey{1: otherKey}})))
+	require.Equal(t, "builder_lookup_failed", beaconblockproposal.RejectionReason(validateBuilderBidKey(&buildersProvider{err: errors.New("route not found")})))
 	require.Equal(t, "invalid_proposal", beaconblockproposal.RejectionReason(errors.New("other")))
 }
 
@@ -335,4 +370,293 @@ func TestEPBSProposalSource(t *testing.T) {
 			require.Equal(t, test.source, beaconblockproposal.EPBSProposalSource(test.proposal, test.metadata))
 		})
 	}
+}
+
+var (
+	pinnedKey = phase0.BLSPubKey{0xa1}
+	otherKey  = phase0.BLSPubKey{0xb2}
+)
+
+type buildersProvider struct {
+	keys       map[gloas.BuilderIndex]phase0.BLSPubKey
+	nilBuilder bool
+	err        error
+	calls      []*api.BuildersOpts
+}
+
+func (p *buildersProvider) Builders(_ context.Context,
+	opts *api.BuildersOpts,
+) (
+	*api.Response[map[gloas.BuilderIndex]*apiv1.Builder],
+	error,
+) {
+	p.calls = append(p.calls, opts)
+	if p.err != nil {
+		return nil, p.err
+	}
+	data := make(map[gloas.BuilderIndex]*apiv1.Builder)
+	for _, index := range opts.Indices {
+		if p.nilBuilder {
+			data[index] = &apiv1.Builder{Index: index}
+		}
+		if key, exists := p.keys[index]; exists {
+			data[index] = &apiv1.Builder{Index: index, Builder: &gloas.Builder{PublicKey: key}}
+		}
+	}
+
+	return &api.Response[map[gloas.BuilderIndex]*apiv1.Builder]{Data: data}, nil
+}
+
+func builderEntry(url string, keys ...phase0.BLSPubKey) *gloas.BuilderEntry {
+	return &gloas.BuilderEntry{URL: []byte(url), BuilderPubkeys: keys}
+}
+
+// validateBuilderBidKey checks a bid from builder 1 won through an entry pinned to pinnedKey.
+func validateBuilderBidKey(builders *buildersProvider) error {
+	opts := &api.EPBSProposalOpts{Slot: 64, BuilderConfig: &gloas.BuilderConfig{Builders: []*gloas.BuilderEntry{builderEntry("https://builder.example", pinnedKey)}}}
+
+	return beaconblockproposal.ValidateBuilderBidKey(context.Background(), zerolog.Nop(), builders, opts, withoutPayload(1), map[string]any{"Eth-Builder-Url": "https://builder.example"})
+}
+
+func TestValidateBuilderBidKey(t *testing.T) {
+	const builderURL = "https://builder.example"
+	tests := []struct {
+		name      string
+		entries   []*gloas.BuilderEntry
+		builders  *buildersProvider
+		noBuilder bool
+		proposal  *api.VersionedEPBSProposal
+		metadata  map[string]any
+		err       string
+		reason    string
+		warning   int
+		lookups   int
+	}{
+		{
+			name:     "PinnedKey",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, otherKey, pinnedKey)},
+			builders: &buildersProvider{keys: map[gloas.BuilderIndex]phase0.BLSPubKey{1: pinnedKey}},
+			metadata: map[string]any{"Eth-Builder-Url": builderURL},
+			lookups:  1,
+		},
+		{
+			name:     "UnpinnedKey",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{keys: map[gloas.BuilderIndex]phase0.BLSPubKey{1: otherKey}},
+			metadata: map[string]any{"Eth-Builder-Url": builderURL},
+			reason:   "untrusted_builder",
+			err:      "builder-backed ePBS proposal from a builder outside its entry's builder_pubkeys: builder 1 has key 0xb20000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+			lookups:  1,
+		},
+		{
+			name:     "UnpinnedKeyWithPayload",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{keys: map[gloas.BuilderIndex]phase0.BLSPubKey{1: otherKey}},
+			proposal: withPayload(1),
+			metadata: map[string]any{"eth-builder-url": builderURL},
+			reason:   "untrusted_builder",
+			err:      "builder-backed ePBS proposal from a builder outside its entry's builder_pubkeys: builder 1 has key 0xb20000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+			lookups:  1,
+		},
+		{
+			// Lighthouse returns the URL it parsed, so an entry without a path comes back with one.
+			name:     "UnpinnedKeyNormalizedURL",
+			entries:  []*gloas.BuilderEntry{builderEntry("https://Builder.example:443", pinnedKey)},
+			builders: &buildersProvider{keys: map[gloas.BuilderIndex]phase0.BLSPubKey{1: otherKey}},
+			metadata: map[string]any{"Eth-Builder-Url": "https://builder.example/"},
+			reason:   "untrusted_builder",
+			err:      "builder-backed ePBS proposal from a builder outside its entry's builder_pubkeys: builder 1 has key 0xb20000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+			lookups:  1,
+		},
+		{
+			name:     "EmptyList",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL)},
+			builders: &buildersProvider{err: errors.New("unexpected lookup")},
+			metadata: map[string]any{"Eth-Builder-Url": builderURL},
+		},
+		{
+			name:     "SharedURLKeyInOneList",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey, otherKey), builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{keys: map[gloas.BuilderIndex]phase0.BLSPubKey{1: otherKey}},
+			metadata: map[string]any{"Eth-Builder-Url": builderURL},
+			reason:   "untrusted_builder",
+			err:      "builder-backed ePBS proposal from a builder outside its entry's builder_pubkeys: builder 1 has key 0xb20000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+			lookups:  1,
+		},
+		{
+			name:     "SharedURLEmptyListDoesNotWaivePin",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL), builderEntry(builderURL+"/", pinnedKey)},
+			builders: &buildersProvider{keys: map[gloas.BuilderIndex]phase0.BLSPubKey{1: otherKey}},
+			metadata: map[string]any{"Eth-Builder-Url": builderURL},
+			reason:   "untrusted_builder",
+			err:      "builder-backed ePBS proposal from a builder outside its entry's builder_pubkeys: builder 1 has key 0xb20000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+			lookups:  1,
+		},
+		{
+			name:     "P2P",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{err: errors.New("unexpected lookup")},
+		},
+		{
+			name:     "UnmatchedURL",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{err: errors.New("unexpected lookup")},
+			metadata: map[string]any{"Eth-Builder-Url": "https://other.example"},
+		},
+		{
+			name:     "SelfBuild",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{err: errors.New("unexpected lookup")},
+			proposal: withPayload(gloas.BuilderIndexSelfBuild),
+			metadata: map[string]any{"Eth-Builder-Url": builderURL},
+		},
+		{
+			name:     "NotGloas",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{err: errors.New("unexpected lookup")},
+			proposal: &api.VersionedEPBSProposal{Version: spec.DataVersionFulu},
+			metadata: map[string]any{"Eth-Builder-Url": builderURL},
+		},
+		{
+			name:     "Malformed",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{err: errors.New("unexpected lookup")},
+			proposal: &api.VersionedEPBSProposal{Version: spec.DataVersionGloas},
+			metadata: map[string]any{"Eth-Builder-Url": builderURL},
+			err:      "ePBS proposal has no execution payload bid",
+		},
+		{
+			name:     "LookupFailed",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{err: errors.New("route not found")},
+			metadata: map[string]any{"Eth-Builder-Url": builderURL},
+			reason:   "builder_lookup_failed",
+			err:      "failed to look up the builder of a builder-backed ePBS proposal: builder 1: route not found",
+			lookups:  1,
+		},
+		{
+			// A node that predates the builders route must not stop the proposal.
+			name:     "RouteMissing",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{err: &api.Error{Method: "POST", Endpoint: "/eth/v1/beacon/states/head/builders", StatusCode: http.StatusNotFound}},
+			metadata: map[string]any{"Eth-Builder-Url": builderURL},
+			warning:  http.StatusNotFound,
+			lookups:  1,
+		},
+		{
+			name:     "RouteNotAllowed",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{err: &api.Error{Method: "POST", StatusCode: http.StatusMethodNotAllowed}},
+			metadata: map[string]any{"Eth-Builder-Url": builderURL},
+			warning:  http.StatusMethodNotAllowed,
+			lookups:  1,
+		},
+		{
+			name:     "RouteNotImplemented",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{err: &api.Error{Method: "POST", StatusCode: http.StatusNotImplemented}},
+			metadata: map[string]any{"Eth-Builder-Url": builderURL},
+			warning:  http.StatusNotImplemented,
+			lookups:  1,
+		},
+		{
+			name:     "BuilderMissingFromResponse",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{nilBuilder: true},
+			metadata: map[string]any{"Eth-Builder-Url": builderURL},
+			reason:   "builder_lookup_failed",
+			err:      "failed to look up the builder of a builder-backed ePBS proposal: builder 1: not in the head state",
+			lookups:  1,
+		},
+		{
+			name:     "UnpinnedKeyHTTPDefaultPort",
+			entries:  []*gloas.BuilderEntry{builderEntry("http://builder.example:80", pinnedKey)},
+			builders: &buildersProvider{keys: map[gloas.BuilderIndex]phase0.BLSPubKey{1: otherKey}},
+			metadata: map[string]any{"Eth-Builder-Url": "http://builder.example/"},
+			reason:   "untrusted_builder",
+			err:      "builder-backed ePBS proposal from a builder outside its entry's builder_pubkeys: builder 1 has key 0xb20000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+			lookups:  1,
+		},
+		{
+			name:     "OtherMetadata",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{err: errors.New("unexpected lookup")},
+			metadata: map[string]any{"Eth-Builder-Url": "", "Eth-Builder-URL": 1, "Location": builderURL},
+		},
+		{
+			name:     "ServerError",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{err: &api.Error{Method: "POST", Endpoint: "/eth/v1/beacon/states/head/builders", StatusCode: http.StatusInternalServerError}},
+			metadata: map[string]any{"Eth-Builder-Url": builderURL},
+			reason:   "builder_lookup_failed",
+			err:      "failed to look up the builder of a builder-backed ePBS proposal: builder 1: POST failed with status 500",
+			lookups:  1,
+		},
+		{
+			name:     "BuilderUnknown",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders: &buildersProvider{},
+			metadata: map[string]any{"Eth-Builder-Url": builderURL},
+			reason:   "builder_lookup_failed",
+			err:      "failed to look up the builder of a builder-backed ePBS proposal: builder 1: not in the head state",
+			lookups:  1,
+		},
+		{
+			name:      "NoBuildersProvider",
+			entries:   []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			noBuilder: true,
+			metadata:  map[string]any{"Eth-Builder-Url": builderURL},
+			reason:    "builder_lookup_failed",
+			err:       "failed to look up the builder of a builder-backed ePBS proposal: builder 1: beacon node does not provide builders",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			proposal := test.proposal
+			if proposal == nil {
+				proposal = withoutPayload(1)
+			}
+			opts := &api.EPBSProposalOpts{Slot: 64, BuilderConfig: &gloas.BuilderConfig{Builders: test.entries}}
+			var builders client.BuildersProvider
+			if !test.noBuilder {
+				builders = test.builders
+			}
+
+			capture := logger.NewLogCapture()
+			err := beaconblockproposal.ValidateBuilderBidKey(context.Background(), zerologger.Logger, builders, opts, proposal, test.metadata)
+			require.Equal(t, test.warning != 0, capture.HasLog(map[string]any{
+				"level":         "warn",
+				"message":       "Beacon node has no builders route; accepting builder-won bid without checking its builder key",
+				"builder_index": uint64(1),
+				"status_code":   test.warning,
+			}))
+			if test.err != "" {
+				require.EqualError(t, err, test.err)
+			} else {
+				require.NoError(t, err)
+			}
+			if test.reason != "" {
+				require.Equal(t, test.reason, beaconblockproposal.RejectionReason(err))
+			}
+			if test.builders != nil {
+				require.Len(t, test.builders.calls, test.lookups)
+				for _, call := range test.builders.calls {
+					require.Equal(t, &api.BuildersOpts{State: "head", Indices: []gloas.BuilderIndex{1}}, call)
+				}
+			}
+		})
+	}
+
+	t.Run("NilProposal", func(t *testing.T) {
+		builders := &buildersProvider{err: errors.New("unexpected lookup")}
+		opts := &api.EPBSProposalOpts{Slot: 64, BuilderConfig: &gloas.BuilderConfig{Builders: []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)}}}
+		require.NoError(t, beaconblockproposal.ValidateBuilderBidKey(context.Background(), zerolog.Nop(), builders, opts, nil, map[string]any{"Eth-Builder-Url": builderURL}))
+		require.Empty(t, builders.calls)
+	})
+	t.Run("NoBuilderConfig", func(t *testing.T) {
+		builders := &buildersProvider{err: errors.New("unexpected lookup")}
+		require.NoError(t, beaconblockproposal.ValidateBuilderBidKey(context.Background(), zerolog.Nop(), builders, &api.EPBSProposalOpts{Slot: 64}, withoutPayload(1), map[string]any{"Eth-Builder-Url": builderURL}))
+		require.Empty(t, builders.calls)
+	})
 }

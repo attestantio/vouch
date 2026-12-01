@@ -1687,7 +1687,7 @@ type readinessGatedProposalProvider struct {
 }
 
 // EPBSProposal obtains an ePBS proposal, rejecting a builder-backed bid until every endpoint
-// has accepted the current proposer preferences.
+// has accepted the current proposer preferences, or that fails the fee recipient or builder key check.
 func (p *readinessGatedProposalProvider) EPBSProposal(ctx context.Context,
 	opts *api.EPBSProposalOpts,
 ) (
@@ -1702,6 +1702,10 @@ func (p *readinessGatedProposalProvider) EPBSProposal(ctx context.Context,
 		return nil, err
 	}
 	if err := beaconblockproposal.ValidateBuilderBidReadiness(p.providerReadiness, proposerpreferences.SimpleProvider, opts.Slot, response.Data); err != nil {
+		return nil, err
+	}
+	builders, _ := p.MultiForkProposalProvider.(eth2client.BuildersProvider)
+	if err := beaconblockproposal.ValidateBuilderBidKey(ctx, log, builders, opts, response.Data, response.Metadata); err != nil {
 		return nil, err
 	}
 
