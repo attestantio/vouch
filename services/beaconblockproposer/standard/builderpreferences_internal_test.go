@@ -425,14 +425,25 @@ func (*slotChainTime) StartOfSlot(phase0.Slot) time.Time {
 }
 
 func TestPublishBuilderPreferencesSubmitsNothingWhenSigningFails(t *testing.T) {
+	capture := logger.NewLogCapture()
 	preferencesSubmitter := &recordingBuilderPreferencesSubmitter{}
-	service, provider, _ := newBuilderPreferencesService(testBuilders(2), nil, preferencesSubmitter)
+	service, provider, clock := newBuilderPreferencesService(testBuilders(2), nil, preferencesSubmitter)
 	service.builderRequestAuthSigner = builderConfigSigner{err: errors.New("signer unavailable")}
+	account := builderPreferencesAccount(t)
 
-	service.PublishBuilderPreferences(context.Background(), builderPreferencesAccount(t), builderPreferencesProposalSlot, provider.config.EPBSBuilderConfig.Builders)
+	service.PublishBuilderPreferences(context.Background(), account, builderPreferencesProposalSlot, provider.config.EPBSBuilderConfig.Builders)
+	clock.set(clock.CurrentSlot() + 1)
+	service.PublishBuilderPreferences(context.Background(), account, builderPreferencesProposalSlot, provider.config.EPBSBuilderConfig.Builders)
 
 	require.Empty(t, preferencesSubmitter.calls)
 	require.Empty(t, service.builderPreferences)
+	levels := make([]any, 0)
+	for _, entry := range capture.Entries() {
+		if entry["message"] == "Failed to sign builder preferences" {
+			levels = append(levels, entry["level"])
+		}
+	}
+	require.Equal(t, []any{"warn", "debug"}, levels, "warn once per duty")
 }
 
 func TestBuilderHostDropsCredentials(t *testing.T) {

@@ -20,6 +20,7 @@ import (
 	"errors"
 	"math/big"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/OffchainLabs/go-bitfield"
@@ -1825,10 +1826,13 @@ func (m *SleepyAttestationPoolProvider) AttestationPool(ctx context.Context,
 type BuilderPreferencesSubmitter struct {
 	Entries []*gloas.BuilderPreferencesEntry
 	Err     error
+	mu      sync.Mutex
 }
 
 // SubmitBuilderPreferences is a mock.
 func (m *BuilderPreferencesSubmitter) SubmitBuilderPreferences(_ context.Context, opts *api.SubmitBuilderPreferencesOpts) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.Entries = opts.Entries
 
 	return m.Err

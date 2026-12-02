@@ -76,18 +76,27 @@ func (s *Service) PublishBuilderPreferences(ctx context.Context,
 		}
 	}
 	pubkey := util.ValidatorPubkey(account)
-	if !s.claimBuilderPreferencesAttempt(slot, pubkey) {
+	claimed, first := s.claimBuilderPreferencesAttempt(slot, pubkey)
+	if !claimed {
 		return
 	}
+	log := s.log.With().Uint64("proposal_slot", uint64(slot)).Logger()
 	ctx, cancel := context.WithDeadline(ctx, s.chainTime.StartOfSlot(slot))
 	defer cancel()
 	if err := s.builderPreferencesPublications.Acquire(ctx, 1); err != nil {
+		log.Debug().Err(err).Msg("Builder preferences publication did not start before the proposal slot")
 		return
 	}
 	defer s.builderPreferencesPublications.Release(1)
 	auths, err := s.builderRequestAuths(ctx, account, slot, builders)
 	if err != nil {
-		s.log.Warn().Uint64("proposal_slot", uint64(slot)).Err(errors.Wrap(err, "failed to sign direct-builder request authorization")).Msg("Failed to sign builder preferences")
+		err = errors.Wrap(err, "failed to sign direct-builder request authorization")
+		// Warn once per duty; later attempts, and signings cut off at the proposal slot, log at debug.
+		if first && ctx.Err() == nil {
+			log.Warn().Err(err).Msg("Failed to sign builder preferences")
+		} else {
+			log.Debug().Err(err).Msg("Failed to sign builder preferences")
+		}
 		return
 	}
 	entries := s.unreachedBuilderPreferences(slot, pubkey, builders, auths)
@@ -99,8 +108,9 @@ func (s *Service) PublishBuilderPreferences(ctx context.Context,
 }
 
 // claimBuilderPreferencesAttempt prunes passed slots, and reports whether the proposal slot is
-// still ahead and the duty has not yet been attempted in the current slot.
-func (s *Service) claimBuilderPreferencesAttempt(slot phase0.Slot, pubkey phase0.BLSPubKey) bool {
+// still ahead and the duty has not yet been attempted in the current slot, and whether this is the
+// duty's first attempt.
+func (s *Service) claimBuilderPreferencesAttempt(slot phase0.Slot, pubkey phase0.BLSPubKey) (bool, bool) {
 	currentSlot := s.chainTime.CurrentSlot()
 	s.builderPreferencesMu.Lock()
 	defer s.builderPreferencesMu.Unlock()
@@ -116,15 +126,16 @@ func (s *Service) claimBuilderPreferencesAttempt(slot phase0.Slot, pubkey phase0
 		}
 	}
 	if slot <= currentSlot {
-		return false
+		return false, false
 	}
 	duty := builderPreferencesDuty{slot: slot, pubkey: pubkey}
-	if attempted, exists := s.builderPreferencesAttempts[duty]; exists && attempted == currentSlot {
-		return false
+	attempted, exists := s.builderPreferencesAttempts[duty]
+	if exists && attempted == currentSlot {
+		return false, false
 	}
 	s.builderPreferencesAttempts[duty] = currentSlot
 
-	return true
+	return true, !exists
 }
 
 // unreachedBuilderPreferences stores the signed authorizations, and returns the entries that have
