@@ -130,7 +130,8 @@ submitter:
     # builder wins a Gloas proposal through the Builder API, each of these nodes receives the
     # builder's URL in the Eth-Builder-Url header, including any credentials in it, so it can
     # forward the signed block to the builder.  The URL is the configured one when the returned URL
-    # matches a configured builder, and the returned one otherwise.
+    # matches exactly one configured builder, exactly or after normalising.  Otherwise it is the
+    # returned URL, unless that is not a valid http(s) URL, in which case no URL is sent.
     beacon-node-addresses: ['localhost:4000', 'localhost:5051', 'localhost:5052']
   proposalpreparation:
     # beacon-node-addresses are the addresses to which to submit beacon proposal preparations.

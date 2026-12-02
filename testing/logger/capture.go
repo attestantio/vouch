@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"reflect"
 	"strconv"
 	"sync"
@@ -38,12 +39,11 @@ func (c *LogCapture) Write(p []byte) (int, error) {
 	// Keep numbers as written, so large integers compare exactly.
 	decoder := json.NewDecoder(bytes.NewReader(p))
 	decoder.UseNumber()
-	err := decoder.Decode(&entry)
-	if err == nil && decoder.More() {
-		err = errors.New("trailing data after log entry")
+	if err := decoder.Decode(&entry); err != nil {
+		return 0, err
 	}
-	if err != nil {
-		return -1, err
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return 0, errors.New("trailing data after log entry")
 	}
 	c.mu.Lock()
 	c.entries = append(c.entries, entry)

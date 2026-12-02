@@ -675,6 +675,7 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 		{URL: "https://escaped.example/team%2Fa"},
 		{URL: "http://[fe80::1%25Build0]:8080"},
 		{URL: "http://node%25tag.Example:8080"},
+		{URL: "http://[fe80::3]:80"},
 	}
 
 	tests := []struct {
@@ -817,16 +818,17 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			result:             "unmatched",
 		},
 		{
-			// The config check accepts this URL, but url.Parse rejects its fragment, so matching
-			// must skip it.
-			name:               "UnparseableConfiguredURL",
-			builders:           []*beaconblockproposer.EPBSBuilder{{URL: "https://unparseable.example/?q=1#%ZZ"}},
+			// The config check accepts the first URL, but url.Parse rejects its fragment, so
+			// matching must skip it and go on to the next.
+			name: "UnparseableConfiguredURL",
+			builders: []*beaconblockproposer.EPBSBuilder{
+				{URL: "https://unparseable.example/?q=1#%ZZ"},
+				{URL: "https://unparseable.example"},
+			},
 			returnedBuilderURL: "https://unparseable.example/",
-			echoedBuilderURL:   "https://unparseable.example/",
-			selectedLogURL:     "https://unparseable.example/",
-			warning:            noMatch,
-			warningLogURL:      "https://unparseable.example/",
-			result:             "unmatched",
+			echoedBuilderURL:   "https://unparseable.example",
+			selectedLogURL:     "https://unparseable.example",
+			result:             "normalized",
 		},
 		{
 			// Only an IPv6 literal has a zone; elsewhere % is part of the host.
@@ -880,12 +882,10 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 		{
 			name:               "IPv6NoZone",
 			builders:           builders,
-			returnedBuilderURL: "http://[FE80::3]:9090",
-			echoedBuilderURL:   "http://[FE80::3]:9090",
-			selectedLogURL:     "http://[FE80::3]:9090",
-			warning:            noMatch,
-			warningLogURL:      "http://[FE80::3]:9090",
-			result:             "unmatched",
+			returnedBuilderURL: "http://[FE80::3]/",
+			echoedBuilderURL:   "http://[fe80::3]:80",
+			selectedLogURL:     "http://[fe80::3]:80",
+			result:             "normalized",
 		},
 		{
 			name:               "IPv6HostCase",
