@@ -17,9 +17,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/pkg/errors"
@@ -51,10 +54,34 @@ type EPBSBuilder struct {
 }
 
 type epbsBuilderConfigJSON struct {
-	MinBid             *string         `json:"min_bid,omitempty"`
-	BuilderBoostFactor *uint64         `json:"builder_boost_factor,omitempty"`
-	Builders           *[]*EPBSBuilder `json:"builders,omitempty"`
+	MinBid             *string       `json:"min_bid,omitempty"`
+	BuilderBoostFactor *uint64       `json:"builder_boost_factor,omitempty"`
+	Builders           *epbsBuilders `json:"builders,omitempty"`
 }
+
+// epbsBuilders is a direct-builder list whose decoding errors name the failing entry.
+type epbsBuilders []*EPBSBuilder
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (b *epbsBuilders) UnmarshalJSON(input []byte) error {
+	var raw []json.RawMessage
+	if err := json.Unmarshal(input, &raw); err != nil {
+		return err
+	}
+	builders := make(epbsBuilders, len(raw))
+	for i := range raw {
+		// A null entry stays nil for the caller to report.
+		if err := json.Unmarshal(raw[i], &builders[i]); err != nil {
+			return errors.Wrapf(err, "builders[%d]", i)
+		}
+	}
+	*b = builders
+
+	return nil
+}
+
+// epbsBuilderFields are the keys of epbsBuilderJSON.
+var epbsBuilderFields = []string{"url", "auth_data", "builder_pubkeys", "max_execution_payment", "min_bid", "builder_boost_factor"}
 
 type epbsBuilderJSON struct {
 	URL                 string    `json:"url"`
@@ -76,7 +103,7 @@ func (c *EPBSBuilderConfig) MarshalJSON() ([]byte, error) {
 	return json.Marshal(&epbsBuilderConfigJSON{
 		MinBid:             minBid,
 		BuilderBoostFactor: c.BuilderBoostFactor,
-		Builders:           c.Builders,
+		Builders:           (*epbsBuilders)(c.Builders),
 	})
 }
 
@@ -122,7 +149,7 @@ func (c *EPBSBuilderConfig) UnmarshalJSON(input []byte) error {
 		}
 	}
 	c.BuilderBoostFactor = data.BuilderBoostFactor
-	c.Builders = data.Builders
+	c.Builders = (*[]*EPBSBuilder)(data.Builders)
 
 	return nil
 }
@@ -160,6 +187,21 @@ func (b *EPBSBuilder) UnmarshalJSON(input []byte) error {
 	if err := json.Unmarshal(input, &fields); err != nil {
 		return errors.Wrap(err, "invalid direct builder")
 	}
+	// JSON keys match case-insensitively.  An unknown key is rejected, so a misspelt auth_data
+	// cannot fall back to the default.  The error omits the key, which could be a swapped secret.
+	authDataKey := ""
+	for key := range fields {
+		if !slices.ContainsFunc(epbsBuilderFields, func(name string) bool { return strings.EqualFold(key, name) }) {
+			return errors.New("direct builder has an unknown field")
+		}
+		if strings.EqualFold(key, "auth_data") {
+			// A second spelling could hide an explicit null, which does not overwrite a string.
+			if authDataKey != "" {
+				return errors.New("direct builder has more than one auth_data field")
+			}
+			authDataKey = key
+		}
+	}
 	if isNullField(fields, "min_bid") {
 		return errors.New("direct builder minimum bid must be a decimal string")
 	}
@@ -167,10 +209,20 @@ func (b *EPBSBuilder) UnmarshalJSON(input []byte) error {
 		return errors.New("direct builder boost factor must be an unsigned integer")
 	}
 
-	if err := validateEPBSBuilderURL(data.URL); err != nil {
+	builderURL, err := validateEPBSBuilderURL(data.URL)
+	if err != nil {
 		return err
 	}
-	authData, err := parseEPBSAuthData(data.AuthData)
+	var authData []byte
+	switch {
+	case authDataKey == "":
+		authData, err = defaultEPBSAuthData(builderURL)
+	case isNullField(fields, authDataKey):
+		// A repeated key ending in null keeps the earlier string in data, so treat null as empty.
+		authData, err = parseEPBSAuthData("")
+	default:
+		authData, err = parseEPBSAuthData(data.AuthData)
+	}
 	if err != nil {
 		return err
 	}
@@ -197,19 +249,19 @@ func (b *EPBSBuilder) UnmarshalJSON(input []byte) error {
 	return nil
 }
 
-func validateEPBSBuilderURL(input string) error {
+func validateEPBSBuilderURL(input string) (*url.URL, error) {
 	if input == "" {
-		return errors.New("direct builder URL is missing")
+		return nil, errors.New("direct builder URL is missing")
 	}
 	if len([]byte(input)) > maxEPBSBuilderURLBytes {
-		return errors.New("direct builder URL exceeds 2048 bytes")
+		return nil, errors.New("direct builder URL exceeds 2048 bytes")
 	}
 	parsed, err := url.ParseRequestURI(input)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return errors.New("direct builder URL is invalid")
+		return nil, errors.New("direct builder URL is invalid")
 	}
 
-	return nil
+	return parsed, nil
 }
 
 func parseEPBSAuthData(input string) ([]byte, error) {
@@ -231,6 +283,49 @@ func parseEPBSAuthData(input string) ([]byte, error) {
 	}
 
 	return data, nil
+}
+
+// defaultEPBSAuthData derives authorization data from the builder URL, per the builder-specs
+// Gloas "Default auth data" rule: the lowercased ASCII hostname, with IPv6 literals compressed
+// in brackets using hexadecimal groups only.
+func defaultEPBSAuthData(parsed *url.URL) ([]byte, error) {
+	host := parsed.Hostname()
+	if host == "" {
+		return nil, errors.New("direct builder URL is invalid")
+	}
+	if !strings.Contains(host, ":") {
+		// Check before lowercasing, which maps some non-ASCII runes to ASCII.
+		for i := range len(host) {
+			if host[i] >= utf8.RuneSelf {
+				return nil, errors.New("direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data")
+			}
+		}
+		// Go decodes a percent-encoded host, leaving a '%' from %25; the spec's reference keeps the escapes.
+		if strings.Contains(host, "%") {
+			return nil, errors.New("direct builder URL hostname is percent-encoded; set auth_data")
+		}
+		// Go accepts a stray bracket in a host name; the spec's reference rejects the URL.
+		if strings.ContainsAny(host, "[]") {
+			return nil, errors.New("direct builder URL is invalid")
+		}
+
+		return []byte(strings.ToLower(host)), nil
+	}
+
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return nil, errors.New("direct builder URL is invalid")
+	}
+	if addr.Zone() != "" {
+		return nil, errors.New("direct builder URL hostname is an IPv6 address with a zone; set auth_data")
+	}
+	if addr.Is4In6() {
+		// The netip package writes IPv4-mapped addresses in mixed notation, which the spec forbids.
+		b := addr.As16()
+		return fmt.Appendf(nil, "[::ffff:%x:%x]", uint16(b[12])<<8|uint16(b[13]), uint16(b[14])<<8|uint16(b[15])), nil
+	}
+
+	return []byte("[" + addr.String() + "]"), nil
 }
 
 func parseEPBSBuilderPubkeys(input *[]string) ([]phase0.BLSPubKey, error) {
