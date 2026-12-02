@@ -115,8 +115,9 @@ func BuilderURLPresent(metadata map[string]any) bool {
 // BuilderURL returns the non-empty Eth-Builder-Url in beacon node response metadata, or "".
 func BuilderURL(metadata map[string]any) string {
 	// The header arrives under its canonical spelling.  Other spellings can come from the
-	// response body's top-level keys, which are merged into the metadata, so the header wins,
-	// and the rest are checked in a fixed order rather than in random map order.
+	// response body's top-level keys, which are merged into the metadata after the headers, so a
+	// body key with the canonical spelling replaces the header.  The canonical key is read first,
+	// and the rest in a fixed order rather than in random map order.
 	if builderURL, isString := metadata["Eth-Builder-Url"].(string); isString && builderURL != "" {
 		return builderURL
 	}

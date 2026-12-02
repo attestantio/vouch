@@ -120,7 +120,7 @@ There is also a companion metric `vouch_client_operation_requests_total`, which 
 `vouch_beaconblockproposal_process_builder_url_echoes_total` counts, for each Gloas proposal Vouch selected whose payload a builder won and that is not a P2P win, how the `Eth-Builder-Url` the beacon node returned is echoed to the beacon nodes Vouch publishes through.  It is counted at selection, before the block is signed and published.  It has one label, `result`:
 
   - "exact" the URL equals a direct-builder URL Vouch requested for the slot, and is echoed
-  - "normalized" the URL equals one requested URL only after lowercasing the scheme and host, dropping the default port and writing an empty path as "/", and the requested URL is echoed, because some beacon nodes forward only to the exact URL they requested bids from
+  - "normalized" the URL equals one requested URL only after lowercasing the scheme and host (except an IPv6 zone, which keeps its case), dropping the default port and writing an empty path as "/", and the requested URL is echoed, because some beacon nodes forward only to the exact URL they requested bids from
   - "unmatched" the URL matches no requested URL; it is echoed as returned and a warning is logged
   - "ambiguous" the URL matches more than one requested URL after normalisation; it is echoed as returned and a warning is logged
   - "invalid" the URL is not an absolute http or https URL of printable ASCII without spaces, of at most 2048 bytes; it is not echoed and a warning is logged
