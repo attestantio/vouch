@@ -358,6 +358,8 @@ func (s *Service) logUnreadEPBSResults(results <-chan *proposalResult[*beaconblo
 		}
 		result.proposal.Outcome = "cancelled"
 		result.proposal.RejectionReason = "selection_completed"
+		// A builder key check result no longer applies to a proposal that was never considered.
+		result.proposal.Err = nil
 		beaconblockproposal.LogProviderOutcome(s.log, result.proposal)
 	}
 }

@@ -502,6 +502,11 @@ func (s *Service) epbsProposal(ctx context.Context,
 		outcome.Err = err
 		outcome.Outcome = "rejected"
 		outcome.RejectionReason = beaconblockproposal.RejectionReason(err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			// A builder lookup cut off by the deadline, reported as a timed-out request is.
+			outcome.Outcome = "timeout"
+			outcome.RejectionReason = "deadline_reached"
+		}
 		errCh <- outcome
 
 		return

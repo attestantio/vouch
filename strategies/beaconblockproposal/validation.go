@@ -213,7 +213,13 @@ func ValidateBuilderBidKey(ctx context.Context,
 		return nil
 	}
 	builderIndex := signedBid.Message.BuilderIndex
-	pinned := pinnedEntries(opts.BuilderConfig, response.Metadata)
+	pinned, matched := pinnedEntries(opts.BuilderConfig, response.Metadata)
+	if !matched && beaconblockproposer.BuilderURLPresent(response.Metadata) && slices.ContainsFunc(opts.BuilderConfig.Builders, func(entry *gloas.BuilderEntry) bool {
+		return len(entry.BuilderPubkeys) > 0
+	}) {
+		// The URL is not logged: it comes from the beacon node and may hold credentials.
+		log.Warn().Uint64("builder_index", uint64(builderIndex)).Msg("Builder URL matches no direct builder; not checking the builder key")
+	}
 	if len(pinned) == 0 {
 		return nil
 	}
@@ -245,22 +251,28 @@ func ValidateBuilderBidKey(ctx context.Context,
 }
 
 // pinnedEntries returns the entries with a non-empty builder_pubkeys that the response's
-// Eth-Builder-Url names.  The URL can name several entries, and each one's list applies.
-func pinnedEntries(config *gloas.BuilderConfig, metadata map[string]any) []*gloas.BuilderEntry {
+// Eth-Builder-Url names, and whether the URL names any entry.  The URL can name several entries,
+// and each one's list applies.
+func pinnedEntries(config *gloas.BuilderConfig, metadata map[string]any) ([]*gloas.BuilderEntry, bool) {
 	pinned := make([]*gloas.BuilderEntry, 0)
+	matched := false
 	for key, value := range metadata {
 		if !strings.EqualFold(key, "Eth-Builder-Url") {
 			continue
 		}
 		builderURL, _ := value.(string)
 		for _, entry := range config.Builders {
-			if len(entry.BuilderPubkeys) > 0 && sameBuilderURL(string(entry.URL), builderURL) {
+			if !sameBuilderURL(string(entry.URL), builderURL) {
+				continue
+			}
+			matched = true
+			if len(entry.BuilderPubkeys) > 0 {
 				pinned = append(pinned, entry)
 			}
 		}
 	}
 
-	return pinned
+	return pinned, matched
 }
 
 // sameBuilderURL reports whether two builder URLs are equal once normalized the way Lighthouse

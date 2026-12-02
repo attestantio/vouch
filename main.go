@@ -1708,15 +1708,20 @@ func (p *readinessGatedProposalProvider) EPBSProposal(ctx context.Context,
 	if err := beaconblockproposal.ValidateBuilderBidReadiness(p.providerReadiness, proposerpreferences.SimpleProvider, opts.Slot, response.Data); err != nil {
 		return nil, err
 	}
-	// shortcut: the multi client does not say which node produced the proposal, so the lookup can
+	// Shortcut: the multi client does not say which node produced the proposal, so the lookup can
 	// reach another node, and if that node lacks the builders route its answer waives the key check.
-	// This needs the producer to fail between the two calls and the next node to predate the route.
-	// Look the builder up on each node in turn, waiving only when none serves the route, if nodes
-	// without the route stay in service.
+	// The multi client also deactivates a node that answers the lookup with a 5xx, including 501,
+	// for every caller sharing it.  Both need a node that predates the route, which current clients
+	// serve.  Look the builder up on each node's own client in turn, waiving only when none serves
+	// the route, if such nodes stay in service.
 	builders, _ := p.MultiForkProposalProvider.(eth2client.BuildersProvider)
 	lookupCtx, cancel := context.WithTimeout(ctx, p.builderLookupTimeout)
 	defer cancel()
 	if err := beaconblockproposal.ValidateBuilderBidKey(lookupCtx, log, builders, opts, response); err != nil {
+		return nil, err
+	}
+	// Preferences can change while the builder is looked up.
+	if err := beaconblockproposal.ValidateBuilderBidReadiness(p.providerReadiness, proposerpreferences.SimpleProvider, opts.Slot, response.Data); err != nil {
 		return nil, err
 	}
 

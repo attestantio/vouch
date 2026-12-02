@@ -422,6 +422,7 @@ func TestValidateBuilderBidKey(t *testing.T) {
 	const (
 		builderURL          = "https://builder.example"
 		routeMissingWarning = "Beacon node has no builders route; accepting builder-won bid without checking its builder key"
+		unmatchedWarning    = "Builder URL matches no direct builder; not checking the builder key"
 	)
 	tests := []struct {
 		name      string
@@ -433,6 +434,7 @@ func TestValidateBuilderBidKey(t *testing.T) {
 		err       string
 		reason    string
 		warning   int
+		unmatched bool
 		lookups   int
 	}{
 		{
@@ -501,8 +503,15 @@ func TestValidateBuilderBidKey(t *testing.T) {
 			builders: &buildersProvider{err: errors.New("unexpected lookup")},
 		},
 		{
-			name:     "UnmatchedURL",
-			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			name:      "UnmatchedURL",
+			entries:   []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
+			builders:  &buildersProvider{err: errors.New("unexpected lookup")},
+			metadata:  map[string]any{"Eth-Builder-Url": "https://other.example"},
+			unmatched: true,
+		},
+		{
+			name:     "UnmatchedURLNoPins",
+			entries:  []*gloas.BuilderEntry{builderEntry(builderURL)},
 			builders: &buildersProvider{err: errors.New("unexpected lookup")},
 			metadata: map[string]any{"Eth-Builder-Url": "https://other.example"},
 		},
@@ -603,12 +612,16 @@ func TestValidateBuilderBidKey(t *testing.T) {
 			entries:  []*gloas.BuilderEntry{builderEntry(builderURL, pinnedKey)},
 			builders: &buildersProvider{err: errors.New("unexpected lookup")},
 			metadata: map[string]any{"Eth-Builder-Url": "https://[builder.example"},
+
+			unmatched: true,
 		},
 		{
 			name:     "OtherPath",
 			entries:  []*gloas.BuilderEntry{builderEntry(builderURL+"/a", pinnedKey)},
 			builders: &buildersProvider{err: errors.New("unexpected lookup")},
 			metadata: map[string]any{"Eth-Builder-Url": builderURL + "/b"},
+
+			unmatched: true,
 		},
 		{
 			name:     "ServerError",
@@ -669,6 +682,11 @@ func TestValidateBuilderBidKey(t *testing.T) {
 			}
 			if test.reason != "" {
 				require.Equal(t, test.reason, beaconblockproposal.RejectionReason(err))
+			}
+			if test.unmatched {
+				require.True(t, capture.HasLog(map[string]any{"level": "warn", "message": unmatchedWarning, "builder_index": uint64(1)}))
+			} else {
+				require.False(t, capture.HasLog(map[string]any{"message": unmatchedWarning}))
 			}
 			if test.builders != nil {
 				require.Len(t, test.builders.calls, test.lookups)

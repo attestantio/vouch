@@ -129,3 +129,60 @@ func TestEPBSProposalSkipsUntrustedBuilderBid(t *testing.T) {
 		})
 	}
 }
+
+// TestEPBSProposalLogsLateBuilderBidWithoutKeyError proves that a builder bid arriving after
+// selection is logged as cancelled without the builder key error, which no longer applies.
+func TestEPBSProposalLogsLateBuilderBidWithoutKeyError(t *testing.T) {
+	const builderURL = "https://builder.example"
+	ctx := context.Background()
+	capture := logger.NewLogCapture()
+	release := make(chan struct{})
+	remote := testutil.BuilderNode(t, gloasEPBSProposalWithoutPayload(publishedFeeRecipient), builderURL, otherBuilderKey, nil)
+	proposalFunc := remote.EPBSProposalFunc
+	remote.EPBSProposalFunc = func(ctx context.Context, opts *api.EPBSProposalOpts) (*api.Response[*api.VersionedEPBSProposal], error) {
+		<-release
+
+		return proposalFunc(ctx, opts)
+	}
+	selfBuilt := gloasEPBSProposal(publishedFeeRecipient)
+	service, err := first.New(ctx,
+		first.WithLogLevel(zerolog.TraceLevel),
+		first.WithClientMonitor(nullmetrics.New()),
+		first.WithProposalProviders(map[string]eth2client.MultiForkProposalProvider{
+			"remote": remote,
+			"local":  &epbsProposalProvider{proposal: selfBuilt},
+		}),
+		first.WithProviderReadiness(&providerReadiness{ready: map[readyDuty]bool{{provider: "remote", slot: 1}: true}}),
+		first.WithTimeout(time.Second),
+	)
+	require.NoError(t, err)
+
+	includePayload := true
+	response, err := service.EPBSProposal(ctx, &api.EPBSProposalOpts{
+		Slot:           1,
+		IncludePayload: &includePayload,
+		BuilderConfig: &gloas.BuilderConfig{Builders: []*gloas.BuilderEntry{{
+			URL:            []byte(builderURL),
+			BuilderPubkeys: []phase0.BLSPubKey{pinnedBuilderKey},
+		}}},
+	})
+	require.NoError(t, err)
+	require.Same(t, selfBuilt, response.Data)
+	close(release)
+
+	var late map[string]any
+	require.Eventually(t, func() bool {
+		for _, entry := range capture.Entries() {
+			if entry["message"] == "ePBS proposal provider completed" && entry["provider"] == "remote" {
+				late = entry
+
+				return true
+			}
+		}
+
+		return false
+	}, time.Second, 10*time.Millisecond)
+	require.Equal(t, "cancelled", late["outcome"])
+	require.Equal(t, "selection_completed", late["rejection_reason"])
+	require.NotContains(t, late, "error")
+}

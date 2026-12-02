@@ -525,6 +525,7 @@ func TestSimpleProposalProviderGatesBuilderBidsOnReadiness(t *testing.T) {
 		builderIndex gloas.BuilderIndex
 		ready        bool
 		noReadiness  bool
+		lapses       bool
 		providerErr  error
 		feeRecipient bellatrix.ExecutionAddress
 		builderKey   phase0.BLSPubKey
@@ -553,6 +554,15 @@ func TestSimpleProposalProviderGatesBuilderBidsOnReadiness(t *testing.T) {
 			ready:        true,
 			buildersErr:  errors.New("connection refused"),
 			err:          "failed to look up the builder of a builder-backed ePBS proposal: builder 1: connection refused",
+		},
+		{
+			// Preferences can change while the builder is looked up, so they are checked again.
+			name:         "BuilderBidPreferencesLapseDuringLookup",
+			builderIndex: 1,
+			ready:        true,
+			lapses:       true,
+			builderKey:   pinnedKey,
+			err:          "builder-backed ePBS proposal from provider without current preferences",
 		},
 		{
 			name:         "BuilderBidBuildersLookupStalled",
@@ -655,7 +665,7 @@ func TestSimpleProposalProviderGatesBuilderBidsOnReadiness(t *testing.T) {
 				delete(knownClients, "multi:"+address)
 				knownClientsMu.Unlock()
 			})
-			readiness := &recordingProviderReadiness{ready: test.ready}
+			readiness := &recordingProviderReadiness{ready: test.ready, lapses: test.lapses}
 			var providerReadiness proposerpreferences.ProviderReadiness = readiness
 			if test.noReadiness {
 				providerReadiness = nil
@@ -678,7 +688,7 @@ func TestSimpleProposalProviderGatesBuilderBidsOnReadiness(t *testing.T) {
 				require.Nil(t, response)
 				require.EqualError(t, err, test.err)
 				if !test.noReadiness {
-					require.Equal(t, []string{proposerpreferences.SimpleProvider}, readiness.providers)
+					require.Contains(t, readiness.providers, proposerpreferences.SimpleProvider)
 				}
 
 				return
@@ -690,12 +700,14 @@ func TestSimpleProposalProviderGatesBuilderBidsOnReadiness(t *testing.T) {
 }
 
 type recordingProviderReadiness struct {
-	ready     bool
+	ready bool
+	// lapses makes the preferences lapse after the first check.
+	lapses    bool
 	providers []string
 }
 
 func (r *recordingProviderReadiness) ReadyFeeRecipient(provider string, _ phase0.Slot, _ phase0.ValidatorIndex) (bellatrix.ExecutionAddress, bool) {
 	r.providers = append(r.providers, provider)
 
-	return bellatrix.ExecutionAddress{0x01}, r.ready
+	return bellatrix.ExecutionAddress{0x01}, r.ready && !(r.lapses && len(r.providers) > 1)
 }
