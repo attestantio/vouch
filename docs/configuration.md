@@ -129,10 +129,11 @@ submitter:
     # beacon-node-addresses are the addresses to which to submit beacon block proposals.  When a
     # builder wins a Gloas proposal through the Builder API, each of these nodes receives the
     # builder's URL in the Eth-Builder-Url header, including any credentials in it, so it can
-    # forward the signed block to the builder.  Vouch sends the URL it requested bids from when the
-    # returned URL equals it, or is the only distinct requested URL it equals after normalising.
-    # Otherwise it sends the returned URL if that is an absolute http(s) URL of printable ASCII of
-    # at most 2048 bytes, and no URL if not.
+    # forward the signed block to the builder.  When the returned URL equals a URL Vouch requested
+    # bids from, Vouch sends it.  Otherwise the returned URL must be an absolute http(s) URL of at
+    # most 2048 bytes of printable ASCII without spaces, or no URL is sent.  Vouch then sends the
+    # requested URL when exactly one distinct requested URL matches after normalising, and the
+    # returned URL if not.
     beacon-node-addresses: ['localhost:4000', 'localhost:5051', 'localhost:5052']
   proposalpreparation:
     # beacon-node-addresses are the addresses to which to submit beacon proposal preparations.
