@@ -38,27 +38,29 @@ func TestEPBSBuilderConfigValidation(t *testing.T) {
 		input []byte
 		err   string
 	}{
-		{name: "URLMissing", input: config(validBuilder(`,"url":""`)), err: "invalid JSON: invalid ePBS builder config: direct builder URL is missing"},
-		{name: "URLInvalidScheme", input: config(validBuilder(`,"url":"ftp://builder.example"`)), err: "invalid JSON: invalid ePBS builder config: direct builder URL is invalid"},
-		{name: "URLWithoutHost", input: config(validBuilder(`,"url":"https:///bid"`)), err: "invalid JSON: invalid ePBS builder config: direct builder URL is invalid"},
-		{name: "URLTooLong", input: config(validBuilder(fmt.Sprintf(`,"url":"https://%s.example"`, strings.Repeat("a", 2041)))), err: "invalid JSON: invalid ePBS builder config: direct builder URL exceeds 2048 bytes"},
-		{name: "AuthMissing", input: config(validBuilder(`,"auth_data":""`)), err: "invalid JSON: invalid ePBS builder config: direct builder authorization data is missing"},
-		{name: "AuthWithoutPrefix", input: config(validBuilder(`,"auth_data":"deadbeef"`)), err: "invalid JSON: invalid ePBS builder config: direct builder authorization data is missing 0x prefix"},
-		{name: "AuthInvalidHex", input: config(validBuilder(`,"auth_data":"0xsecret"`)), err: "invalid JSON: invalid ePBS builder config: direct builder authorization data is invalid hex"},
-		{name: "AuthEmpty", input: config(validBuilder(`,"auth_data":"0x"`)), err: "invalid JSON: invalid ePBS builder config: direct builder authorization data is empty"},
-		{name: "AuthTooLong", input: config(validBuilder(fmt.Sprintf(`,"auth_data":"0x%s"`, strings.Repeat("11", 4097)))), err: "invalid JSON: invalid ePBS builder config: direct builder authorization data exceeds 4096 bytes"},
-		{name: "PubkeysMissing", input: config(validBuilder(`,"builder_pubkeys":null`)), err: "invalid JSON: invalid ePBS builder config: direct builder public key allowlist is missing"},
-		{name: "PubkeyWithoutPrefix", input: config(validBuilder(`,"builder_pubkeys":["11"]`)), err: "invalid JSON: invalid ePBS builder config: direct builder public key 0 is missing 0x prefix"},
-		{name: "PubkeyInvalidHex", input: config(validBuilder(`,"builder_pubkeys":["0xzz"]`)), err: "invalid JSON: invalid ePBS builder config: direct builder public key 0 is invalid hex"},
-		{name: "PubkeyWrongLength", input: config(validBuilder(`,"builder_pubkeys":["0x11"]`)), err: "invalid JSON: invalid ePBS builder config: direct builder public key 0 has incorrect length"},
-		{name: "PaymentMissing", input: config(validBuilder(`,"max_execution_payment":""`)), err: "invalid JSON: invalid ePBS builder config: direct builder max execution payment is missing"},
-		{name: "PaymentInvalid", input: config(validBuilder(`,"max_execution_payment":"-1"`)), err: "invalid JSON: invalid ePBS builder config: direct builder max execution payment is invalid"},
-		{name: "MinimumEmpty", input: config(validBuilder(`,"min_bid":""`)), err: "invalid JSON: invalid ePBS builder config: direct builder minimum bid is invalid"},
-		{name: "MinimumInvalid", input: config(validBuilder(`,"min_bid":"1.1"`)), err: "invalid JSON: invalid ePBS builder config: direct builder minimum bid is invalid"},
-		{name: "MinimumNull", input: config(validBuilder(`,"min_bid":null`)), err: "invalid JSON: invalid ePBS builder config: direct builder minimum bid must be a decimal string"},
-		{name: "BoostNull", input: config(validBuilder(`,"builder_boost_factor":null`)), err: "invalid JSON: invalid ePBS builder config: direct builder boost factor must be an unsigned integer"},
+		{name: "URLMissing", input: config(validBuilder(`,"url":""`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder URL is missing"},
+		{name: "URLInvalidScheme", input: config(validBuilder(`,"url":"ftp://builder.example"`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder URL is invalid"},
+		{name: "URLWithoutHost", input: config(validBuilder(`,"url":"https:///bid"`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder URL is invalid"},
+		{name: "URLTooLong", input: config(validBuilder(fmt.Sprintf(`,"url":"https://%s.example"`, strings.Repeat("a", 2041)))), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder URL exceeds 2048 bytes"},
+		{name: "AuthMissing", input: config(validBuilder(`,"auth_data":""`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder authorization data is missing"},
+		{name: "AuthWithoutPrefix", input: config(validBuilder(`,"auth_data":"deadbeef"`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder authorization data is missing 0x prefix"},
+		{name: "AuthInvalidHex", input: config(validBuilder(`,"auth_data":"0xsecret"`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder authorization data is invalid hex"},
+		{name: "AuthEmpty", input: config(validBuilder(`,"auth_data":"0x"`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder authorization data is empty"},
+		{name: "AuthTooLong", input: config(validBuilder(fmt.Sprintf(`,"auth_data":"0x%s"`, strings.Repeat("11", 4097)))), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder authorization data exceeds 4096 bytes"},
+		{name: "PubkeysMissing", input: config(validBuilder(`,"builder_pubkeys":null`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder public key allowlist is missing"},
+		{name: "PubkeyWithoutPrefix", input: config(validBuilder(`,"builder_pubkeys":["11"]`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder public key 0 is missing 0x prefix"},
+		{name: "PubkeyInvalidHex", input: config(validBuilder(`,"builder_pubkeys":["0xzz"]`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder public key 0 is invalid hex"},
+		{name: "PubkeyWrongLength", input: config(validBuilder(`,"builder_pubkeys":["0x11"]`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder public key 0 has incorrect length"},
+		{name: "PaymentMissing", input: config(validBuilder(`,"max_execution_payment":""`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder max execution payment is missing"},
+		{name: "PaymentInvalid", input: config(validBuilder(`,"max_execution_payment":"-1"`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder max execution payment is invalid"},
+		{name: "MinimumEmpty", input: config(validBuilder(`,"min_bid":""`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder minimum bid is invalid"},
+		{name: "MinimumInvalid", input: config(validBuilder(`,"min_bid":"1.1"`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder minimum bid is invalid"},
+		{name: "MinimumNull", input: config(validBuilder(`,"min_bid":null`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder minimum bid must be a decimal string"},
+		{name: "BoostNull", input: config(validBuilder(`,"builder_boost_factor":null`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder boost factor must be an unsigned integer"},
 		{name: "BuildersNull", input: []byte(`{"version":2,"epbs_builder_config":{"builders":null}}`), err: "invalid JSON: ePBS direct builders must be an array"},
 		{name: "NullBuilder", input: config("null"), err: "invalid JSON: direct builder 0 is null"},
+		{name: "SecondBuilderUnknownField", input: config(validBuilder("") + "," + validBuilder(`,"authData":"0x01"`)), err: "invalid JSON: invalid ePBS builder config: builders[1]: direct builder has an unknown field"},
+		{name: "OverwrittenListStillChecked", input: []byte(`{"version":2,"epbs_builder_config":{"builders":[{"authData":"0x01"}],"BUILDERS":[]}}`), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder has an unknown field"},
 		{name: "DuplicateBuilder", input: config(validBuilder("") + "," + validBuilder("")), err: "invalid JSON: direct builder 1 duplicates an earlier URL and authorization"},
 		{name: "RootMinimumNull", input: []byte(`{"version":2,"epbs_builder_config":{"min_bid":null}}`), err: "invalid JSON: ePBS minimum bid must be a decimal string"},
 		{name: "RootMinimumEmpty", input: []byte(`{"version":2,"epbs_builder_config":{"min_bid":""}}`), err: "invalid JSON: ePBS minimum bid is invalid"},
@@ -117,7 +119,7 @@ func TestEPBSBuilderConfigValidation(t *testing.T) {
 		}
 		var parsed v2.ExecutionConfig
 		err := json.Unmarshal(config(validBuilder(fmt.Sprintf(`,"builder_pubkeys":[%s]`, strings.Join(pubkeys, ",")))), &parsed)
-		require.EqualError(t, err, "invalid JSON: invalid ePBS builder config: direct builder public key allowlist has more than 64 entries")
+		require.EqualError(t, err, "invalid JSON: invalid ePBS builder config: builders[0]: direct builder public key allowlist has more than 64 entries")
 		require.NotContains(t, err.Error(), "deadbeef")
 	})
 }
@@ -150,8 +152,9 @@ func TestEPBSBuilderDefaultAuthData(t *testing.T) {
 		{name: "IDNPercentEncoded", url: "https://b%C3%BCcher.example/", err: "direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data"},
 		{name: "IDNLowersToASCII", url: "https://\u212Aey.example/", err: "direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data"},
 		{name: "PercentEncoded", url: "https://a%25b.example/", err: "direct builder URL hostname is percent-encoded; set auth_data"},
+		{name: "PercentEncodedASCII", url: "https://%62uilder.example/", err: "direct builder URL is invalid"},
 		{name: "UnmatchedBracket", url: "https://builder.example]/", err: "direct builder URL is invalid"},
-		{name: "NoHostname", url: "https://:8080/", err: "direct builder URL has no hostname; set auth_data"},
+		{name: "NoHostname", url: "https://:8080/", err: "direct builder URL is invalid"},
 		{name: "IPv6Zone", url: "https://[fe80::1%25eth0]/", err: "direct builder URL hostname is an IPv6 address with a zone; set auth_data"},
 	}
 
@@ -180,13 +183,16 @@ func TestEPBSBuilderDefaultAuthData(t *testing.T) {
 		{name: "NullRejected", field: `"auth_data":null`, err: "direct builder authorization data is missing"},
 		{name: "CaseVariantNullRejected", field: `"AUTH_DATA":null`, err: "direct builder authorization data is missing"},
 		{name: "CaseVariantEmptyRejected", field: `"Auth_Data":""`, err: "direct builder authorization data is missing"},
+		{name: "SecondSpellingRejected", field: `"auth_data":"0xdeadbeef","AUTH_DATA":null`, err: "direct builder has more than one auth_data field"},
+		{name: "RepeatedKeyEndingInNullRejected", field: `"auth_data":"0xdeadbeef","auth_data":null`, err: "direct builder authorization data is missing"},
 		{name: "MisspeltKeyRejected", field: `"auth-data":"0xdeadbeef"`, err: "direct builder has an unknown field"},
 		{name: "CamelCaseKeyRejected", field: `"authData":"0xdeadbeef"`, err: "direct builder has an unknown field"},
 		{name: "OtherUnknownKeyRejected", field: `"min_bids":"1"`, err: "direct builder has an unknown field"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var parsed v2.EPBSBuilder
-			err := json.Unmarshal(builder("https://builder.example.com/", test.field+","), &parsed)
+			// The zoned IPv6 host has no default, so a passing case shows the explicit value was used.
+			err := json.Unmarshal(builder("https://[fe80::1%25eth0]/", test.field+","), &parsed)
 			if test.err != "" {
 				require.EqualError(t, err, test.err)
 

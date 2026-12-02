@@ -4,7 +4,7 @@ dev:
   - update golang.org/x/net to v0.62.0 to pick up the golang.org/x/net/html denial-of-service fix (CVE-2026-78661)
   - build with Go 1.26.11 to pick up the net/http denial-of-service fix (CVE-2026-97054)
   - echo the winning builder's Eth-Builder-Url to every beacon node when publishing a builder-backed ePBS proposal: the requested direct-builder URL it matches exactly or, failing that, uniquely after normalising scheme and host case, default ports and an empty path; otherwise the returned URL with a warning, unless it is not an absolute http(s) URL; log builder_url (without userinfo or query) and builder_index on "Selected Gloas proposal", and count each outcome in vouch_beaconblockproposal_process_builder_url_echoes_total
-  - direct-builder entries may omit auth_data, which then defaults to the builder URL hostname as builder-specs defines; a direct-builder entry with an unknown key is now rejected
+  - direct-builder entries may omit auth_data, which then defaults to the builder URL hostname as builder-specs defines; a direct-builder entry with an unknown key, which earlier releases ignored, is now rejected, and the whole execution configuration then fails to load
 
 1.14.0-alpha.2:
   - update golang.org/x/net to v0.60.0 and build the Docker image with Go 1.26.10 to pick up HTTP/2, Range header and TLS denial-of-service fixes and a crypto/x509 fix; building now requires Go 1.26

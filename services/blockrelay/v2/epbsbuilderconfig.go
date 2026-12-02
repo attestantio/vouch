@@ -54,9 +54,30 @@ type EPBSBuilder struct {
 }
 
 type epbsBuilderConfigJSON struct {
-	MinBid             *string         `json:"min_bid,omitempty"`
-	BuilderBoostFactor *uint64         `json:"builder_boost_factor,omitempty"`
-	Builders           *[]*EPBSBuilder `json:"builders,omitempty"`
+	MinBid             *string       `json:"min_bid,omitempty"`
+	BuilderBoostFactor *uint64       `json:"builder_boost_factor,omitempty"`
+	Builders           *epbsBuilders `json:"builders,omitempty"`
+}
+
+// epbsBuilders is a direct-builder list whose decoding errors name the failing entry.
+type epbsBuilders []*EPBSBuilder
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (b *epbsBuilders) UnmarshalJSON(input []byte) error {
+	var raw []json.RawMessage
+	if err := json.Unmarshal(input, &raw); err != nil {
+		return err
+	}
+	builders := make(epbsBuilders, len(raw))
+	for i := range raw {
+		// A null entry stays nil for the caller to report.
+		if err := json.Unmarshal(raw[i], &builders[i]); err != nil {
+			return errors.Wrapf(err, "builders[%d]", i)
+		}
+	}
+	*b = builders
+
+	return nil
 }
 
 // epbsBuilderFields are the keys of epbsBuilderJSON.
@@ -82,7 +103,7 @@ func (c *EPBSBuilderConfig) MarshalJSON() ([]byte, error) {
 	return json.Marshal(&epbsBuilderConfigJSON{
 		MinBid:             minBid,
 		BuilderBoostFactor: c.BuilderBoostFactor,
-		Builders:           c.Builders,
+		Builders:           (*epbsBuilders)(c.Builders),
 	})
 }
 
@@ -128,7 +149,7 @@ func (c *EPBSBuilderConfig) UnmarshalJSON(input []byte) error {
 		}
 	}
 	c.BuilderBoostFactor = data.BuilderBoostFactor
-	c.Builders = data.Builders
+	c.Builders = (*[]*EPBSBuilder)(data.Builders)
 
 	return nil
 }
@@ -168,13 +189,17 @@ func (b *EPBSBuilder) UnmarshalJSON(input []byte) error {
 	}
 	// JSON keys match case-insensitively.  An unknown key is rejected, so a misspelt auth_data
 	// cannot fall back to the default.  The error omits the key, which could be a swapped secret.
-	authDataPresent := false
+	authDataKey := ""
 	for key := range fields {
 		if !slices.ContainsFunc(epbsBuilderFields, func(name string) bool { return strings.EqualFold(key, name) }) {
 			return errors.New("direct builder has an unknown field")
 		}
 		if strings.EqualFold(key, "auth_data") {
-			authDataPresent = true
+			// A second spelling could hide an explicit null, which does not overwrite a string.
+			if authDataKey != "" {
+				return errors.New("direct builder has more than one auth_data field")
+			}
+			authDataKey = key
 		}
 	}
 	if isNullField(fields, "min_bid") {
@@ -189,10 +214,14 @@ func (b *EPBSBuilder) UnmarshalJSON(input []byte) error {
 		return err
 	}
 	var authData []byte
-	if authDataPresent {
-		authData, err = parseEPBSAuthData(data.AuthData)
-	} else {
+	switch {
+	case authDataKey == "":
 		authData, err = defaultEPBSAuthData(builderURL)
+	case isNullField(fields, authDataKey):
+		// A repeated key ending in null keeps the earlier string in data, so treat null as empty.
+		authData, err = parseEPBSAuthData("")
+	default:
+		authData, err = parseEPBSAuthData(data.AuthData)
 	}
 	if err != nil {
 		return err
@@ -262,7 +291,7 @@ func parseEPBSAuthData(input string) ([]byte, error) {
 func defaultEPBSAuthData(parsed *url.URL) ([]byte, error) {
 	host := parsed.Hostname()
 	if host == "" {
-		return nil, errors.New("direct builder URL has no hostname; set auth_data")
+		return nil, errors.New("direct builder URL is invalid")
 	}
 	if !strings.Contains(host, ":") {
 		// Check before lowercasing, which maps some non-ASCII runes to ASCII.
