@@ -51,6 +51,7 @@ func TestWrite(t *testing.T) {
 		err   string
 	}{
 		{name: "Entry", input: "{\"message\":\"ok\"}\n"},
+		{name: "Truncated", input: `{"message":`, err: "unexpected EOF"},
 		{name: "SecondEntry", input: `{"message":"ok"}{"message":"second"}`, err: "trailing data after log entry"},
 		{name: "StrayBrace", input: `{"message":"ok"}}`, err: "trailing data after log entry"},
 		{name: "StrayBracket", input: `{"message":"ok"}]`, err: "trailing data after log entry"},

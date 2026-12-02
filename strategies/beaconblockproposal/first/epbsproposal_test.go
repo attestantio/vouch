@@ -477,7 +477,9 @@ func TestEPBSProposalFailureObservability(t *testing.T) {
 			if test.outcome == "rejected" {
 				require.True(t, capture.HasLog(map[string]any{
 					"message":             "ePBS proposal provider completed",
+					"provider":            "failed-provider",
 					"outcome":             "rejected",
+					"rejection_reason":    test.rejectionReason,
 					"source":              "p2p_builder",
 					"builder_index":       uint64(7),
 					"value_known":         false,
