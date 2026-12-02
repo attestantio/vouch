@@ -1672,6 +1672,7 @@ func selectProposalProvider(ctx context.Context,
 		proposalProvider = &readinessGatedProposalProvider{
 			MultiForkProposalProvider: provider,
 			providerReadiness:         providerReadiness,
+			builderLookupTimeout:      util.Timeout("strategies.beaconblockproposal"),
 		}
 	}
 
@@ -1684,10 +1685,13 @@ type readinessGatedProposalProvider struct {
 	eth2client.MultiForkProposalProvider
 
 	providerReadiness proposerpreferences.ProviderReadiness
+	// builderLookupTimeout bounds the builder key lookup, which the beacon node client alone
+	// bounds only by its own, much longer, timeout.
+	builderLookupTimeout time.Duration
 }
 
 // EPBSProposal obtains an ePBS proposal, rejecting a builder-backed bid until every endpoint
-// has accepted the current proposer preferences.
+// has accepted the current proposer preferences, or that fails the fee recipient or builder key check.
 func (p *readinessGatedProposalProvider) EPBSProposal(ctx context.Context,
 	opts *api.EPBSProposalOpts,
 ) (
@@ -1701,6 +1705,22 @@ func (p *readinessGatedProposalProvider) EPBSProposal(ctx context.Context,
 	if err := beaconblockproposal.ValidateEPBSProposal(response.Data, opts.IncludePayload); err != nil {
 		return nil, err
 	}
+	if err := beaconblockproposal.ValidateBuilderBidReadiness(p.providerReadiness, proposerpreferences.SimpleProvider, opts.Slot, response.Data); err != nil {
+		return nil, err
+	}
+	// Shortcut: the multi client does not say which node produced the proposal, so the lookup can
+	// reach another node, and if that node lacks the builders route its answer waives the key check.
+	// The multi client also deactivates a node that answers the lookup with a 5xx, including 501,
+	// for every caller sharing it.  Both need a node that predates the route, which current clients
+	// serve.  Look the builder up on each node's own client in turn, waiving only when none serves
+	// the route, if such nodes stay in service.
+	builders, _ := p.MultiForkProposalProvider.(eth2client.BuildersProvider)
+	lookupCtx, cancel := context.WithTimeout(ctx, p.builderLookupTimeout)
+	defer cancel()
+	if err := beaconblockproposal.ValidateBuilderBidKey(lookupCtx, log, builders, opts, response); err != nil {
+		return nil, err
+	}
+	// Preferences can change while the builder is looked up.
 	if err := beaconblockproposal.ValidateBuilderBidReadiness(p.providerReadiness, proposerpreferences.SimpleProvider, opts.Slot, response.Data); err != nil {
 		return nil, err
 	}

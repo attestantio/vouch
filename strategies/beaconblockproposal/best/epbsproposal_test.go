@@ -1032,12 +1032,15 @@ type readyDuty struct {
 	index    phase0.ValidatorIndex
 }
 
+// publishedFeeRecipient is the fee recipient in the proposer preferences a ready provider accepted.
+var publishedFeeRecipient = bellatrix.ExecutionAddress{0x01}
+
 type providerReadiness struct {
 	ready map[readyDuty]bool
 }
 
-func (p *providerReadiness) ProviderReady(provider string, slot phase0.Slot, index phase0.ValidatorIndex) bool {
-	return p.ready[readyDuty{provider: provider, slot: slot, index: index}]
+func (p *providerReadiness) ReadyFeeRecipient(provider string, slot phase0.Slot, index phase0.ValidatorIndex) (bellatrix.ExecutionAddress, bool) {
+	return publishedFeeRecipient, p.ready[readyDuty{provider: provider, slot: slot, index: index}]
 }
 
 type testEPBSProposalProvider struct {

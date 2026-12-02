@@ -519,18 +519,70 @@ func TestSimpleProposalProviderReturnsProviderError(t *testing.T) {
 
 func TestSimpleProposalProviderGatesBuilderBidsOnReadiness(t *testing.T) {
 	const selfBuild = gloas.BuilderIndex(^uint64(0))
+	pinnedKey := phase0.BLSPubKey{0xa1}
 	tests := []struct {
 		name         string
 		builderIndex gloas.BuilderIndex
 		ready        bool
 		noReadiness  bool
+		lapses       bool
 		providerErr  error
+		feeRecipient bellatrix.ExecutionAddress
+		builderKey   phase0.BLSPubKey
+		buildersErr  error
+		stalled      bool
 		err          string
 	}{
+		{
+			name:         "BuilderBidPaysOtherFeeRecipient",
+			builderIndex: 1,
+			ready:        true,
+			feeRecipient: bellatrix.ExecutionAddress{0x02},
+			builderKey:   pinnedKey,
+			err:          "builder-backed ePBS proposal does not pay the published fee recipient: bid fee recipient 0x0200000000000000000000000000000000000000, published fee recipient 0x0100000000000000000000000000000000000000",
+		},
+		{
+			name:         "BuilderBidFromUntrustedBuilder",
+			builderIndex: 1,
+			ready:        true,
+			builderKey:   phase0.BLSPubKey{0xb2},
+			err:          "builder-backed ePBS proposal from a builder outside its entry's builder_pubkeys: builder 1 has key 0xb20000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+		},
+		{
+			name:         "BuilderBidBuildersLookupFailed",
+			builderIndex: 1,
+			ready:        true,
+			buildersErr:  errors.New("connection refused"),
+			err:          "failed to look up the builder of a builder-backed ePBS proposal: builder 1: connection refused",
+		},
+		{
+			// Preferences can change while the builder is looked up, so they are checked again.
+			name:         "BuilderBidPreferencesLapseDuringLookup",
+			builderIndex: 1,
+			ready:        true,
+			lapses:       true,
+			builderKey:   pinnedKey,
+			err:          "builder-backed ePBS proposal from provider without current preferences",
+		},
+		{
+			name:         "BuilderBidBuildersLookupStalled",
+			builderIndex: 1,
+			ready:        true,
+			stalled:      true,
+			err:          "failed to look up the builder of a builder-backed ePBS proposal: builder 1: context deadline exceeded",
+		},
+		{
+			// A beacon node that predates the builders route must not stop the proposal.
+			name:         "BuilderBidBuildersRouteMissing",
+			builderIndex: 1,
+			ready:        true,
+			buildersErr:  &api.Error{Method: "POST", StatusCode: nethttp.StatusNotFound},
+		},
 		{
 			name:         "BuilderBidFromReadyProvider",
 			builderIndex: 1,
 			ready:        true,
+			builderKey:   pinnedKey,
 		},
 		{
 			name:         "BuilderBidFromUnreadyProvider",
@@ -572,6 +624,9 @@ func TestSimpleProposalProviderGatesBuilderBidsOnReadiness(t *testing.T) {
 					},
 				},
 			}
+			if !test.feeRecipient.IsZero() {
+				proposal.Gloas.Body.SignedExecutionPayloadBid.Message.FeeRecipient = test.feeRecipient
+			}
 			proposalClient, err := mockconsensusclient.New(ctx)
 			require.NoError(t, err)
 			proposalClient.EPBSProposalFunc = func(context.Context, *api.EPBSProposalOpts) (*api.Response[*api.VersionedEPBSProposal], error) {
@@ -579,9 +634,26 @@ func TestSimpleProposalProviderGatesBuilderBidsOnReadiness(t *testing.T) {
 					return nil, test.providerErr
 				}
 
-				return &api.Response[*api.VersionedEPBSProposal]{Data: proposal}, nil
+				return &api.Response[*api.VersionedEPBSProposal]{Data: proposal, Metadata: map[string]any{"Eth-Builder-Url": "https://builder.example"}}, nil
+			}
+			proposalClient.BuildersFunc = func(ctx context.Context, opts *api.BuildersOpts) (*api.Response[map[gloas.BuilderIndex]*apiv1.Builder], error) {
+				if test.stalled {
+					<-ctx.Done()
+
+					return nil, ctx.Err()
+				}
+				if test.buildersErr != nil {
+					return nil, test.buildersErr
+				}
+				data := make(map[gloas.BuilderIndex]*apiv1.Builder)
+				for _, index := range opts.Indices {
+					data[index] = &apiv1.Builder{Index: index, Builder: &gloas.Builder{PublicKey: test.builderKey}}
+				}
+
+				return &api.Response[map[gloas.BuilderIndex]*apiv1.Builder]{Data: data}, nil
 			}
 			viper.Set("strategies.beaconblockproposal.style", "simple")
+			viper.Set("strategies.beaconblockproposal.timeout", 50*time.Millisecond)
 			viper.Set("strategies.beaconblockproposal.beacon-node-addresses", []string{address})
 			knownClientsMu.Lock()
 			knownClients[address] = proposalClient
@@ -593,7 +665,7 @@ func TestSimpleProposalProviderGatesBuilderBidsOnReadiness(t *testing.T) {
 				delete(knownClients, "multi:"+address)
 				knownClientsMu.Unlock()
 			})
-			readiness := &recordingProviderReadiness{ready: test.ready}
+			readiness := &recordingProviderReadiness{ready: test.ready, lapses: test.lapses}
 			var providerReadiness proposerpreferences.ProviderReadiness = readiness
 			if test.noReadiness {
 				providerReadiness = nil
@@ -601,7 +673,10 @@ func TestSimpleProposalProviderGatesBuilderBidsOnReadiness(t *testing.T) {
 
 			provider, err := selectProposalProvider(ctx, null.New(), nil, nil, nil, providerReadiness)
 			require.NoError(t, err)
-			response, err := provider.EPBSProposal(ctx, &api.EPBSProposalOpts{Slot: 1})
+			response, err := provider.EPBSProposal(ctx, &api.EPBSProposalOpts{Slot: 1, BuilderConfig: &gloas.BuilderConfig{Builders: []*gloas.BuilderEntry{{
+				URL:            []byte("https://builder.example"),
+				BuilderPubkeys: []phase0.BLSPubKey{pinnedKey},
+			}}}})
 			if test.providerErr != nil {
 				require.Nil(t, response)
 				require.ErrorIs(t, err, test.providerErr)
@@ -613,7 +688,7 @@ func TestSimpleProposalProviderGatesBuilderBidsOnReadiness(t *testing.T) {
 				require.Nil(t, response)
 				require.EqualError(t, err, test.err)
 				if !test.noReadiness {
-					require.Equal(t, []string{proposerpreferences.SimpleProvider}, readiness.providers)
+					require.Contains(t, readiness.providers, proposerpreferences.SimpleProvider)
 				}
 
 				return
@@ -625,12 +700,14 @@ func TestSimpleProposalProviderGatesBuilderBidsOnReadiness(t *testing.T) {
 }
 
 type recordingProviderReadiness struct {
-	ready     bool
+	ready bool
+	// lapses makes the preferences lapse after the first check.
+	lapses    bool
 	providers []string
 }
 
-func (r *recordingProviderReadiness) ProviderReady(provider string, _ phase0.Slot, _ phase0.ValidatorIndex) bool {
+func (r *recordingProviderReadiness) ReadyFeeRecipient(provider string, _ phase0.Slot, _ phase0.ValidatorIndex) (bellatrix.ExecutionAddress, bool) {
 	r.providers = append(r.providers, provider)
 
-	return r.ready
+	return bellatrix.ExecutionAddress{0x01}, r.ready && !(r.lapses && len(r.providers) > 1)
 }

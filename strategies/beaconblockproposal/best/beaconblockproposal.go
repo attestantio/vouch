@@ -406,7 +406,8 @@ func (s *Service) considerEPBSProposal(opts *api.EPBSProposalOpts,
 	log zerolog.Logger,
 ) (*api.VersionedEPBSProposal, string) {
 	if err := beaconblockproposal.ValidateBuilderBidReadiness(s.providerReadiness, response.Provider, opts.Slot, response.Proposal); err != nil {
-		log.Warn().Str("provider", beaconblockproposer.StableProviderName(response.Provider)).Msg("Discarding builder-backed ePBS proposal from provider without current preferences")
+		log.Warn().Str("provider", beaconblockproposer.StableProviderName(response.Provider)).Str("error", beaconblockproposer.SafeError(err, response.Provider)).Msg("Discarding builder-backed ePBS proposal")
+		response.Err = err
 		response.RejectionReason = beaconblockproposal.RejectionReason(err)
 
 		return bestProposal, bestProvider
@@ -483,10 +484,29 @@ func (s *Service) epbsProposal(ctx context.Context,
 	outcome.Proposal = proposalResponse.Data
 	outcome.Metadata = proposalResponse.Metadata
 
-	if err := beaconblockproposal.ValidateEPBSProposal(proposalResponse.Data, opts.IncludePayload); err != nil {
+	err = beaconblockproposal.ValidateEPBSProposal(proposalResponse.Data, opts.IncludePayload)
+	if err == nil {
+		// Checked here so a wrong fee recipient is reported, and costs no builder lookup.
+		// considerEPBSProposal checks again, as preferences can change during the lookup.
+		err = beaconblockproposal.ValidateBuilderBidReadiness(s.providerReadiness, name, opts.Slot, proposalResponse.Data)
+		if err == nil {
+			// The lookup runs here, in this provider's goroutine, so it cannot hold up selection.
+			builders, _ := provider.(eth2client.BuildersProvider)
+			err = beaconblockproposal.ValidateBuilderBidKey(ctx, log.With().Str("provider", beaconblockproposer.StableProviderName(name)).Logger(), builders, opts, proposalResponse)
+		}
+		if err != nil {
+			log.Warn().Str("provider", beaconblockproposer.StableProviderName(name)).Str("error", beaconblockproposer.SafeError(err, name)).Msg("Discarding builder-backed ePBS proposal")
+		}
+	}
+	if err != nil {
 		outcome.Err = err
 		outcome.Outcome = "rejected"
 		outcome.RejectionReason = beaconblockproposal.RejectionReason(err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			// A builder lookup cut off by the deadline, reported as a timed-out request is.
+			outcome.Outcome = "timeout"
+			outcome.RejectionReason = "deadline_reached"
+		}
 		errCh <- outcome
 
 		return

@@ -16,10 +16,8 @@ package standard
 
 import (
 	"context"
-	"net/http"
 	"sync"
 
-	"github.com/attestantio/go-eth2-client/api"
 	"github.com/attestantio/go-eth2-client/spec/bellatrix"
 	"github.com/attestantio/go-eth2-client/spec/gloas"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
@@ -27,6 +25,7 @@ import (
 	"github.com/attestantio/vouch/services/proposerpreferences"
 	"github.com/attestantio/vouch/services/signer"
 	"github.com/attestantio/vouch/services/submitter"
+	"github.com/attestantio/vouch/util"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
 	zerologger "github.com/rs/zerolog/log"
@@ -137,36 +136,39 @@ func (s *Service) FlushConfigChangeWarnings() {
 	clear(s.firstApplied)
 }
 
-// ProviderReady reports whether provider has accepted the current preference for a proposal duty.
-// Callers ask only about builder-backed proposals, so a false answer is recorded as a rejected builder bid.
-func (s *Service) ProviderReady(provider string, proposalSlot phase0.Slot, validatorIndex phase0.ValidatorIndex) bool {
+// ReadyFeeRecipient returns the fee recipient of the current preference for a proposal duty, and
+// whether provider has accepted that preference.
+// Callers ask only about builder-backed proposals, so an unready answer is recorded as a rejected builder bid.
+func (s *Service) ReadyFeeRecipient(provider string, proposalSlot phase0.Slot, validatorIndex phase0.ValidatorIndex) (bellatrix.ExecutionAddress, bool) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 
-	if s.providerReady(provider, proposalSlot, validatorIndex) {
-		return true
+	preferences, ready := s.providerReady(provider, proposalSlot, validatorIndex)
+	if ready {
+		return preferences.FeeRecipient, true
 	}
 	monitorProposerPreferencesProvider(provider, "builder_bid_rejected")
 
-	return false
+	return bellatrix.ExecutionAddress{}, false
 }
 
-// providerReady reports readiness.  The caller holds s.mutex.
-func (s *Service) providerReady(provider string, proposalSlot phase0.Slot, validatorIndex phase0.ValidatorIndex) bool {
+// providerReady returns the current preference for a proposal duty and whether provider has
+// accepted it.  The caller holds s.mutex.
+func (s *Service) providerReady(provider string, proposalSlot phase0.Slot, validatorIndex phase0.ValidatorIndex) (gloas.ProposerPreferences, bool) {
 	preferences, exists := s.current[preferenceDuty{proposalSlot: proposalSlot, validatorIndex: validatorIndex}]
 	if !exists {
-		return false
+		return gloas.ProposerPreferences{}, false
 	}
 	cached, exists := s.cache[preferences]
 	if !exists {
-		return false
+		return gloas.ProposerPreferences{}, false
 	}
 	if provider == proposerpreferences.SimpleProvider {
-		return cached.published
+		return preferences, cached.published
 	}
 	_, exists = cached.accepted[provider]
 
-	return exists
+	return preferences, exists
 }
 
 // UpdateDependentRoot updates the authoritative root for proposer duties in the supplied slot range.
@@ -360,7 +362,7 @@ func failedProviders(cached *cachedPreference, unsupported map[string]struct{}, 
 	for provider, err := range cached.outcomes {
 		if err != nil && cached.attempted[provider] != currentSlot {
 			_, stillUnsupported := unsupported[provider]
-			if routeMissingStatus(err) == 0 || !stillUnsupported || cached.attemptedEpoch[provider] != currentEpoch {
+			if util.RouteMissingStatus(err) == 0 || !stillUnsupported || cached.attemptedEpoch[provider] != currentEpoch {
 				providers = append(providers, provider)
 			}
 		}
@@ -433,15 +435,6 @@ func (s *Service) abandonPublication(publication *publication) {
 	close(publication.complete)
 }
 
-// routeMissingStatus returns the status code if err shows the provider lacks the submission route, otherwise 0.
-func routeMissingStatus(err error) int {
-	var apiErr *api.Error
-	if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusMethodNotAllowed || apiErr.StatusCode == http.StatusNotImplemented) {
-		return apiErr.StatusCode
-	}
-	return 0
-}
-
 func (s *Service) recordSubmission(publication *publication, outcomes map[string]error) error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
@@ -463,7 +456,7 @@ func (s *Service) recordSubmission(publication *publication, outcomes map[string
 				s.log.Info().Str("provider", provider).Msg("Proposer preferences provider recovered")
 			}
 		} else {
-			if status := routeMissingStatus(err); status != 0 {
+			if status := util.RouteMissingStatus(err); status != 0 {
 				if _, unsupported := s.unsupported[provider]; !unsupported {
 					s.log.Warn().Str("provider", provider).Int("status_code", status).Msg("Proposer preferences provider does not support submission route")
 				}

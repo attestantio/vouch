@@ -294,12 +294,17 @@ func (s *Service) fetchEPBSProposal(ctx context.Context,
 				return nil, errNoEPBSProposalResponse
 			}
 
+			// The builder lookup runs here, in this provider's goroutine, so it cannot hold up the
+			// selection loop.  validateEPBSProposal applies its result.
+			builders, _ := provider.(eth2client.BuildersProvider)
+
 			return &beaconblockproposal.ProviderOutcome{
 				Slot:      opts.Slot,
 				RequestID: beaconblockproposer.RequestID(ctx),
 				Provider:  name,
 				Proposal:  response.Data,
 				Metadata:  response.Metadata,
+				Err:       beaconblockproposal.ValidateBuilderBidKey(ctx, log, builders, &providerOpts, response),
 			}, nil
 		},
 	)
@@ -353,12 +358,15 @@ func (s *Service) logUnreadEPBSResults(results <-chan *proposalResult[*beaconblo
 		}
 		result.proposal.Outcome = "cancelled"
 		result.proposal.RejectionReason = "selection_completed"
+		// A builder key check result no longer applies to a proposal that was never considered.
+		result.proposal.Err = nil
 		beaconblockproposal.LogProviderOutcome(s.log, result.proposal)
 	}
 }
 
 // validateEPBSProposal rejects an invalid proposal, or a builder-backed Gloas proposal from a
-// provider that has not accepted the current proposer preferences, and logs the outcome.
+// provider that has not accepted the current proposer preferences, that does not pay their fee
+// recipient, or whose builder failed the key check, and logs the outcome.
 func (s *Service) validateEPBSProposal(provider string,
 	response *beaconblockproposal.ProviderOutcome,
 	opts *api.EPBSProposalOpts,
@@ -366,9 +374,17 @@ func (s *Service) validateEPBSProposal(provider string,
 	err := beaconblockproposal.ValidateEPBSProposal(response.Proposal, opts.IncludePayload)
 	if err != nil {
 		s.log.Warn().Err(err).Msg("Discarding invalid ePBS proposal")
-	} else if err = beaconblockproposal.ValidateBuilderBidReadiness(s.providerReadiness, provider, opts.Slot, response.Proposal); err != nil {
-		s.log.Warn().Str("provider", beaconblockproposer.StableProviderName(provider)).Msg("Discarding builder-backed ePBS proposal from provider without current preferences")
+	} else {
+		err = beaconblockproposal.ValidateBuilderBidReadiness(s.providerReadiness, provider, opts.Slot, response.Proposal)
+		if err == nil {
+			// Set by the builder key check in fetchEPBSProposal.
+			err = response.Err
+		}
+		if err != nil {
+			s.log.Warn().Str("provider", beaconblockproposer.StableProviderName(provider)).Str("error", beaconblockproposer.SafeError(err, provider)).Msg("Discarding builder-backed ePBS proposal")
+		}
 	}
+	response.Err = err
 	response.Outcome = "accepted"
 	if err != nil {
 		response.Outcome = "rejected"
