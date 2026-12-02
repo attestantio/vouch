@@ -1003,8 +1003,11 @@ func startSigningServices(ctx context.Context,
 		return nil, nil, nil, nil, err
 	}
 
-	// A nil submitter disables builder preferences.
-	builderPreferencesSubmitter, _ := submitterStrategy.(submitter.BuilderPreferencesSubmitter)
+	// Builder preferences stay off, with a nil submitter, unless the beacon nodes can take them.
+	var builderPreferencesSubmitter submitter.BuilderPreferencesSubmitter
+	if _, ok := eth2Client.(eth2client.BuilderPreferencesSubmitter); ok {
+		builderPreferencesSubmitter, _ = submitterStrategy.(submitter.BuilderPreferencesSubmitter)
+	}
 	beaconBlockProposer, err := standardbeaconblockproposer.New(ctx,
 		standardbeaconblockproposer.WithLogLevel(util.LogLevel("beaconblockproposer")),
 		standardbeaconblockproposer.WithChainTime(chainTime),

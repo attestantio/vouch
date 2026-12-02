@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	nethttp "net/http"
 	"net/http/httptest"
@@ -39,6 +40,7 @@ import (
 	"github.com/attestantio/vouch/util"
 	"github.com/rs/zerolog"
 	"github.com/spf13/viper"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	e2wtypes "github.com/wealdtech/go-eth2-wallet-types/v2"
 )
@@ -61,14 +63,18 @@ func TestBuilderPreferencesReachEveryBuilderThroughABeaconNode(t *testing.T) {
 				// The client falls back to the mainnet preferences limit without a spec.
 				w.WriteHeader(nethttp.StatusNotFound)
 			case "/eth/v1/validator/builder_preferences":
-				require.Equal(t, nethttp.MethodPost, r.Method)
+				assert.Equal(t, nethttp.MethodPost, r.Method)
 				if !serveBuilderPreferences {
 					w.WriteHeader(nethttp.StatusNotFound)
 					return
 				}
 				body, err := io.ReadAll(r.Body)
-				require.NoError(t, err)
-				entries := decodeBuilderPreferences(t, r.Header.Get("Content-Type"), body)
+				assert.NoError(t, err)
+				entries, err := decodeBuilderPreferences(r.Header.Get("Content-Type"), body)
+				if !assert.NoError(t, err) {
+					w.WriteHeader(nethttp.StatusBadRequest)
+					return
+				}
 				mu.Lock()
 				received = append(received, entries...)
 				mu.Unlock()
@@ -168,15 +174,16 @@ func (p *staticBuildersConfigProvider) ProposerConfig(context.Context, e2wtypes.
 }
 
 // decodeBuilderPreferences decodes a submitted list, which is SSZ unless sent as JSON.
-func decodeBuilderPreferences(t *testing.T, contentType string, body []byte) []*gloas.BuilderPreferencesEntry {
-	t.Helper()
+func decodeBuilderPreferences(contentType string, body []byte) ([]*gloas.BuilderPreferencesEntry, error) {
 	var entries []*gloas.BuilderPreferencesEntry
 	if contentType == "application/json" {
-		require.NoError(t, json.Unmarshal(body, &entries))
-		return entries
+		err := json.Unmarshal(body, &entries)
+		return entries, err
 	}
 	// An SSZ list of variable-size elements: a 4-byte offset per element, then the elements.
-	require.GreaterOrEqual(t, len(body), 4)
+	if len(body) < 4 {
+		return nil, errors.New("short SSZ list")
+	}
 	count := int(binary.LittleEndian.Uint32(body)) / 4
 	for i := range count {
 		end := len(body)
@@ -184,9 +191,11 @@ func decodeBuilderPreferences(t *testing.T, contentType string, body []byte) []*
 			end = int(binary.LittleEndian.Uint32(body[4*(i+1):]))
 		}
 		entry := new(gloas.BuilderPreferencesEntry)
-		require.NoError(t, entry.UnmarshalSSZ(body[binary.LittleEndian.Uint32(body[4*i:]):end]))
+		if err := entry.UnmarshalSSZ(body[binary.LittleEndian.Uint32(body[4*i:]):end]); err != nil {
+			return nil, err
+		}
 		entries = append(entries, entry)
 	}
 
-	return entries
+	return entries, nil
 }
