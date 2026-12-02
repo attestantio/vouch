@@ -96,3 +96,10 @@ type Service interface {
 	// Propose carries out the proposal for a slot.
 	Propose(ctx context.Context, duty *Duty) error
 }
+
+// BuilderPreferencesPublisher publishes builder preferences ahead of a proposal.
+type BuilderPreferencesPublisher interface {
+	// PublishBuilderPreferences signs a request authorization for the proposal slot for each of
+	// the account's direct builders, and submits its builder preferences.  Failures are logged.
+	PublishBuilderPreferences(ctx context.Context, account e2wtypes.Account, slot phase0.Slot, builders []*EPBSBuilder)
+}

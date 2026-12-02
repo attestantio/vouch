@@ -1003,6 +1003,8 @@ func startSigningServices(ctx context.Context,
 		return nil, nil, nil, nil, err
 	}
 
+	// A nil submitter disables builder preferences.
+	builderPreferencesSubmitter, _ := submitterStrategy.(submitter.BuilderPreferencesSubmitter)
 	beaconBlockProposer, err := standardbeaconblockproposer.New(ctx,
 		standardbeaconblockproposer.WithLogLevel(util.LogLevel("beaconblockproposer")),
 		standardbeaconblockproposer.WithChainTime(chainTime),
@@ -1018,6 +1020,7 @@ func startSigningServices(ctx context.Context,
 		standardbeaconblockproposer.WithRANDAORevealSigner(signerSvc.(signer.RANDAORevealSigner)),
 		standardbeaconblockproposer.WithBeaconBlockSigner(signerSvc.(signer.BeaconBlockSigner)),
 		standardbeaconblockproposer.WithBuilderRequestAuthSigner(signerSvc.(signer.BuilderRequestAuthSigner)),
+		standardbeaconblockproposer.WithBuilderPreferencesSubmitter(builderPreferencesSubmitter),
 		standardbeaconblockproposer.WithExecutionPayloadEnvelopeSigner(signerSvc.(signer.ExecutionPayloadEnvelopeSigner)),
 		standardbeaconblockproposer.WithBlobSidecarSigner(signerSvc.(signer.BlobSidecarSigner)),
 		standardbeaconblockproposer.WithUnblindFromAllRelays(viper.GetBool("beaconblockproposer.unblind-from-all-relays")),
@@ -1890,6 +1893,13 @@ func selectSubmitterStrategy(ctx context.Context, monitor metrics.Service, eth2C
 			return nil, mapErr
 		}
 		params = append(params, immediatesubmitter.WithProposerPreferencesSubmitters(proposerPreferencesSubmitters))
+		builderPreferencesSubmitters, mapErr := addressToClientMapper[eth2client.BuilderPreferencesSubmitter](ctx, monitor,
+			util.BeaconNodeAddressesForBeaconBlockProposal(),
+			"builder preferences submitter strategy")
+		if mapErr != nil {
+			return nil, mapErr
+		}
+		params = append(params, immediatesubmitter.WithBuilderPreferencesSubmitters(builderPreferencesSubmitters))
 		submitter, err = immediatesubmitter.New(ctx, params...)
 	}
 	if err != nil {
@@ -2095,6 +2105,9 @@ func startMultinodeSubmitter(ctx context.Context,
 	if optionalSubmitters.proposerPreferences != nil {
 		params = append(params, multinodesubmitter.WithProposerPreferencesSubmitters(optionalSubmitters.proposerPreferences))
 	}
+	if optionalSubmitters.builderPreferences != nil {
+		params = append(params, multinodesubmitter.WithBuilderPreferencesSubmitters(optionalSubmitters.builderPreferences))
+	}
 	submitterService, err := multinodesubmitter.New(ctx, params...)
 	if err != nil {
 		return nil, err
@@ -2197,6 +2210,7 @@ func startMultinodeCommitteeSubmitters(ctx context.Context, monitor metrics.Serv
 type multinodeOptionalSubmitters struct {
 	payloadAttestationMessages map[string]submitter.PayloadAttestationMessagesSubmitter
 	proposerPreferences        map[string]eth2client.ProposerPreferencesSubmitter
+	builderPreferences         map[string]eth2client.BuilderPreferencesSubmitter
 }
 
 func startMultinodeOptionalSubmitters(ctx context.Context, monitor metrics.Service, eth2Client eth2client.Service) (*multinodeOptionalSubmitters, error) {
@@ -2218,6 +2232,15 @@ func startMultinodeOptionalSubmitters(ctx context.Context, monitor metrics.Servi
 			return nil, err
 		}
 		optionalSubmitters.proposerPreferences = proposerPreferences
+	}
+	if _, ok := eth2Client.(eth2client.BuilderPreferencesSubmitter); ok {
+		builderPreferences, err := addressToClientMapper[eth2client.BuilderPreferencesSubmitter](ctx, monitor,
+			util.BeaconNodeAddressesForBeaconBlockProposal(),
+			"builder preferences submitter strategy")
+		if err != nil {
+			return nil, err
+		}
+		optionalSubmitters.builderPreferences = builderPreferences
 	}
 
 	return optionalSubmitters, nil

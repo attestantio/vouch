@@ -16,6 +16,7 @@ package standard
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/attestantio/go-block-relay/services/blockauctioneer"
@@ -34,6 +35,7 @@ import (
 	zerologger "github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"golang.org/x/sync/semaphore"
 )
 
 // Service is a beacon block proposer.
@@ -49,6 +51,7 @@ type Service struct {
 	randaoRevealSigner                signer.RANDAORevealSigner
 	beaconBlockSigner                 signer.BeaconBlockSigner
 	builderRequestAuthSigner          signer.BuilderRequestAuthSigner
+	builderPreferencesSubmitter       submitter.BuilderPreferencesSubmitter
 	executionPayloadEnvelopeSigner    signer.ExecutionPayloadEnvelopeSigner
 	blobSidecarSigner                 signer.BlobSidecarSigner
 	chainTime                         chaintime.Service
@@ -56,6 +59,12 @@ type Service struct {
 	blockAuctioneer                   blockauctioneer.BlockAuctioneer
 	unblindFromAllRelays              bool
 	builderBoostFactor                uint64
+
+	builderPreferences         map[builderPreferenceKey]*builderPreference
+	builderPreferencesAttempts map[builderPreferencesDuty]phase0.Slot
+	// builderPreferencesPublications runs builder preferences publications one at a time.
+	builderPreferencesPublications *semaphore.Weighted
+	builderPreferencesMu           sync.Mutex
 }
 
 // New creates a new beacon block proposer.
@@ -90,10 +99,14 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 		randaoRevealSigner:                parameters.randaoRevealSigner,
 		beaconBlockSigner:                 parameters.beaconBlockSigner,
 		builderRequestAuthSigner:          parameters.builderRequestAuthSigner,
+		builderPreferencesSubmitter:       parameters.builderPreferencesSubmitter,
 		executionPayloadEnvelopeSigner:    parameters.executionPayloadEnvelopeSigner,
 		blobSidecarSigner:                 parameters.blobSidecarSigner,
 		unblindFromAllRelays:              parameters.unblindFromAllRelays,
 		builderBoostFactor:                parameters.builderBoostFactor,
+		builderPreferences:                make(map[builderPreferenceKey]*builderPreference),
+		builderPreferencesAttempts:        make(map[builderPreferencesDuty]phase0.Slot),
+		builderPreferencesPublications:    semaphore.NewWeighted(1),
 	}
 
 	return s, nil

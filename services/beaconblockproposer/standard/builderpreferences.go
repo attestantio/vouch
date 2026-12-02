@@ -1,0 +1,232 @@
+// Copyright © 2026 Attestant Limited.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package standard
+
+import (
+	"context"
+	"net/url"
+
+	"github.com/attestantio/go-eth2-client/api"
+	"github.com/attestantio/go-eth2-client/spec/gloas"
+	"github.com/attestantio/go-eth2-client/spec/phase0"
+	"github.com/attestantio/vouch/services/beaconblockproposer"
+	"github.com/attestantio/vouch/util"
+	"github.com/pkg/errors"
+	e2wtypes "github.com/wealdtech/go-eth2-wallet-types/v2"
+)
+
+// builderPreferenceKey identifies a direct builder's request authorization for a proposal.
+// Entries may share a URL, so the authorization data is part of the key.
+type builderPreferenceKey struct {
+	slot     phase0.Slot
+	pubkey   phase0.BLSPubKey
+	url      string
+	authData string
+}
+
+// builderPreference is the pre-signed authorization for a direct builder, and whether the
+// preferences carrying it have reached the builder through a beacon node.
+type builderPreference struct {
+	auth                *gloas.SignedBuilderRequestAuth
+	maxExecutionPayment phase0.Gwei
+	reached             bool
+	warned              bool
+}
+
+func newBuilderPreferenceKey(slot phase0.Slot, pubkey phase0.BLSPubKey, builder *beaconblockproposer.EPBSBuilder) builderPreferenceKey {
+	return builderPreferenceKey{slot: slot, pubkey: pubkey, url: builder.URL, authData: string(builder.AuthData)}
+}
+
+type builderPreferencesDuty struct {
+	slot   phase0.Slot
+	pubkey phase0.BLSPubKey
+}
+
+// PublishBuilderPreferences signs a request authorization for the proposal slot for each of the
+// supplied direct builders of the account, and submits its builder preferences through the beacon
+// nodes.  The proposal for the slot reuses the signed authorizations.  Entries that have not
+// reached their builder are retried at most once per slot until the proposal slot starts.
+// Publications run one at a time, which bounds the signing load they add and keeps an older
+// attempt from recording its outcome over a newer one.  Failures are logged, as builder
+// preferences are optional.
+func (s *Service) PublishBuilderPreferences(ctx context.Context,
+	account e2wtypes.Account,
+	slot phase0.Slot,
+	builders []*beaconblockproposer.EPBSBuilder,
+) {
+	// Some beacon nodes reject an empty submission, so make none.
+	if s.builderPreferencesSubmitter == nil || len(builders) == 0 {
+		return
+	}
+	for i, builder := range builders {
+		if builder == nil {
+			s.log.Warn().Uint64("proposal_slot", uint64(slot)).Int("direct_builder", i).Msg("Direct builder is missing; not publishing builder preferences")
+			return
+		}
+	}
+	pubkey := util.ValidatorPubkey(account)
+	if !s.claimBuilderPreferencesAttempt(slot, pubkey) {
+		return
+	}
+	ctx, cancel := context.WithDeadline(ctx, s.chainTime.StartOfSlot(slot))
+	defer cancel()
+	if err := s.builderPreferencesPublications.Acquire(ctx, 1); err != nil {
+		return
+	}
+	defer s.builderPreferencesPublications.Release(1)
+	auths, err := s.builderRequestAuths(ctx, account, slot, builders)
+	if err != nil {
+		s.log.Warn().Uint64("proposal_slot", uint64(slot)).Err(errors.Wrap(err, "failed to sign direct-builder request authorization")).Msg("Failed to sign builder preferences")
+		return
+	}
+	keys, entries := s.unreachedBuilderPreferences(slot, pubkey, builders, auths)
+	if len(entries) == 0 {
+		return
+	}
+	outcomes := s.builderPreferencesSubmitter.SubmitBuilderPreferences(ctx, entries)
+	s.recordBuilderPreferences(keys, outcomes)
+}
+
+// claimBuilderPreferencesAttempt prunes passed slots, and reports whether the proposal slot is
+// still ahead and the duty has not yet been attempted in the current slot.
+func (s *Service) claimBuilderPreferencesAttempt(slot phase0.Slot, pubkey phase0.BLSPubKey) bool {
+	currentSlot := s.chainTime.CurrentSlot()
+	s.builderPreferencesMu.Lock()
+	defer s.builderPreferencesMu.Unlock()
+
+	for key := range s.builderPreferences {
+		if key.slot < currentSlot {
+			delete(s.builderPreferences, key)
+		}
+	}
+	for duty := range s.builderPreferencesAttempts {
+		if duty.slot < currentSlot {
+			delete(s.builderPreferencesAttempts, duty)
+		}
+	}
+	if slot <= currentSlot {
+		return false
+	}
+	duty := builderPreferencesDuty{slot: slot, pubkey: pubkey}
+	if attempted, exists := s.builderPreferencesAttempts[duty]; exists && attempted == currentSlot {
+		return false
+	}
+	s.builderPreferencesAttempts[duty] = currentSlot
+
+	return true
+}
+
+// unreachedBuilderPreferences stores the signed authorizations, and returns the entries that have
+// not yet reached their builder with the current authorization and payment.
+func (s *Service) unreachedBuilderPreferences(slot phase0.Slot,
+	pubkey phase0.BLSPubKey,
+	builders []*beaconblockproposer.EPBSBuilder,
+	auths []*gloas.SignedBuilderRequestAuth,
+) (
+	[]builderPreferenceKey,
+	[]*gloas.BuilderPreferencesEntry,
+) {
+	s.builderPreferencesMu.Lock()
+	defer s.builderPreferencesMu.Unlock()
+
+	keys := make([]builderPreferenceKey, 0, len(builders))
+	entries := make([]*gloas.BuilderPreferencesEntry, 0, len(builders))
+	for i, builder := range builders {
+		key := newBuilderPreferenceKey(slot, pubkey, builder)
+		preference, exists := s.builderPreferences[key]
+		if !exists || preference.maxExecutionPayment != builder.MaxExecutionPayment {
+			preference = &builderPreference{auth: auths[i], maxExecutionPayment: builder.MaxExecutionPayment}
+			s.builderPreferences[key] = preference
+		}
+		if preference.reached {
+			continue
+		}
+		keys = append(keys, key)
+		entries = append(entries, &gloas.BuilderPreferencesEntry{
+			ProposerPubkey:      pubkey,
+			URL:                 []byte(builder.URL),
+			Auth:                preference.auth,
+			MaxExecutionPayment: builder.MaxExecutionPayment,
+		})
+	}
+
+	return keys, entries
+}
+
+// recordBuilderPreferences records which submitted entries reached their builder, and warns once
+// for each entry that did not.  Node errors can echo builder URLs, so only hosts are logged.
+func (s *Service) recordBuilderPreferences(keys []builderPreferenceKey, outcomes map[string]error) {
+	reached := make([]bool, len(keys))
+	warn := make([]bool, len(keys))
+	s.builderPreferencesMu.Lock()
+	for i, key := range keys {
+		preference, exists := s.builderPreferences[key]
+		if !exists {
+			continue
+		}
+		for _, err := range outcomes {
+			if builderPreferenceReached(err, i) {
+				preference.reached = true
+				break
+			}
+		}
+		reached[i] = preference.reached
+		warn[i] = !preference.reached && !preference.warned
+		preference.warned = preference.warned || warn[i]
+	}
+	s.builderPreferencesMu.Unlock()
+
+	// Log outside the lock, which the proposal path also takes.
+	for i, key := range keys {
+		log := s.log.With().Uint64("proposal_slot", uint64(key.slot)).Str("builder", builderHost(key.url)).Logger()
+		switch {
+		case reached[i]:
+			log.Trace().Msg("Builder preferences reached direct builder")
+		case warn[i]:
+			log.Warn().Int("beacon_nodes", len(outcomes)).Msg("Builder preferences did not reach direct builder")
+		default:
+			log.Debug().Msg("Builder preferences still did not reach direct builder")
+		}
+	}
+}
+
+// builderPreferenceReached reports whether a node's submission outcome shows that the entry at
+// index reached its builder.  A rejection that lists failures counts the unlisted entries as
+// reached, unless the node reported failures that name no entry.
+func builderPreferenceReached(err error, index int) bool {
+	if err == nil {
+		return true
+	}
+	var indexedErr *api.IndexedError
+	if !errors.As(err, &indexedErr) || indexedErr.Dropped > 0 {
+		return false
+	}
+	for _, failure := range indexedErr.Failures {
+		if failure.Index == index {
+			return false
+		}
+	}
+
+	return true
+}
+
+// builderHost returns the host of a builder URL, without any credentials or path.
+func builderHost(builderURL string) string {
+	parsed, err := url.Parse(builderURL)
+	if err != nil {
+		return ""
+	}
+
+	return parsed.Host
+}
