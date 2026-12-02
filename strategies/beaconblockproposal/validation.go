@@ -15,6 +15,8 @@
 package beaconblockproposal
 
 import (
+	"math/big"
+
 	"github.com/attestantio/go-eth2-client/api"
 	"github.com/attestantio/go-eth2-client/spec"
 	"github.com/attestantio/go-eth2-client/spec/gloas"
@@ -101,6 +103,17 @@ func EPBSProposalBid(proposal *api.VersionedEPBSProposal) (*gloas.SignedExecutio
 	}
 
 	return block.Body.SignedExecutionPayloadBid, nil
+}
+
+// EPBSProposalValue returns an ePBS proposal's total value, or nil when its execution value is unknown.
+// go-eth2-client counts an unknown execution value as zero in Value(), which would rank an
+// unverified proposal against a known zero.
+func EPBSProposalValue(proposal *api.VersionedEPBSProposal) *big.Int {
+	if proposal == nil || proposal.ExecutionValue == nil {
+		return nil
+	}
+
+	return proposal.Value()
 }
 
 // EPBSProposalSource returns the bounded source label of an ePBS proposal's execution payload bid.
