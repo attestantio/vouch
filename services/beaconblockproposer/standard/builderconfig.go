@@ -95,6 +95,7 @@ func (s *Service) builderRequestAuths(ctx context.Context,
 	s.builderPreferencesMu.Unlock()
 
 	// The first failure cancels the other signings, as the caller then needs none of them.
+	// No concurrency cap: the config allows at most 64 builders.
 	group, ctx := errgroup.WithContext(ctx)
 	for i, builder := range builders {
 		if auths[i] != nil {
