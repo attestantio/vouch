@@ -421,6 +421,13 @@ func (s *Service) echoedBuilderURL(ctx context.Context,
 		}
 	}
 
+	// An unmatched or ambiguous URL comes from one beacon node but is echoed to every node Vouch
+	// publishes through, because blocks.v2 uses the echo to let a node that did not serve the request
+	// forward the block.  A node that forwards sends only the builder-API submitSignedBeaconBlock
+	// request, which carries the public signed block, to the URL.  blocks.v2 says it MUST NOT follow
+	// redirects, and SHOULD reject private addresses when it serves callers beyond its own validator
+	// clients.  Echoing the URL only to the node that returned it needs per-node options in the
+	// multinode submitter, and is left to a follow-up change.
 	event := log.Warn().
 		Str("builder_url", loggableBuilderURL(builderURL)).
 		Strs("requested_builder_urls", requested)
