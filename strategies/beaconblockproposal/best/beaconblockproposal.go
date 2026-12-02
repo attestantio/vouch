@@ -225,7 +225,7 @@ func (s *Service) EPBSProposal(ctx context.Context,
 		return nil, errors.New("no ePBS proposals received")
 	}
 
-	valueKnown := selection.proposal.Value() != nil
+	valueKnown := beaconblockproposal.EPBSProposalValue(selection.proposal) != nil
 	source := beaconblockproposal.EPBSProposalSource(selection.proposal, selection.metadata)
 	stableBestProvider := beaconblockproposer.StableProviderName(selection.provider)
 	proposalRootString := epbsProposalRootString(selection.proposal)
@@ -416,8 +416,8 @@ func (s *Service) considerEPBSProposal(opts *api.EPBSProposalOpts,
 		return response.Proposal, response.Provider
 	}
 
-	value := response.Proposal.Value()
-	bestValue := bestProposal.Value()
+	value := beaconblockproposal.EPBSProposalValue(response.Proposal)
+	bestValue := beaconblockproposal.EPBSProposalValue(bestProposal)
 	if value != nil && (bestValue == nil || value.Cmp(bestValue) > 0) {
 		return response.Proposal, response.Provider
 	}
@@ -502,7 +502,7 @@ func (s *Service) epbsProposal(ctx context.Context,
 	} else {
 		span.SetAttributes(attribute.String("execution_value", proposalResponse.Data.ExecutionValue.String()))
 	}
-	if score := proposalResponse.Data.Value(); score == nil {
+	if score := beaconblockproposal.EPBSProposalValue(proposalResponse.Data); score == nil {
 		span.SetAttributes(attribute.String("score", "unknown"))
 	} else {
 		span.SetAttributes(attribute.String("score", score.String()))

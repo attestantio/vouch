@@ -7,7 +7,7 @@ require (
 	github.com/attestantio/go-block-relay v0.7.0
 	github.com/attestantio/go-builder-client v0.9.1
 	github.com/attestantio/go-certmanager v0.2.0
-	github.com/attestantio/go-eth2-client v0.30.3
+	github.com/attestantio/go-eth2-client v0.30.4
 	github.com/aws/aws-sdk-go v1.55.8
 	github.com/google/uuid v1.6.0
 	github.com/holiman/uint256 v1.3.2

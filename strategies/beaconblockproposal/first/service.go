@@ -217,7 +217,7 @@ func (s *Service) EPBSProposal(ctx context.Context,
 	}
 
 	source := beaconblockproposal.EPBSProposalSource(response.Proposal, response.Metadata)
-	valueKnown := response.Proposal.Value() != nil
+	valueKnown := beaconblockproposal.EPBSProposalValue(response.Proposal) != nil
 	stableProvider := beaconblockproposer.StableProviderName(response.Provider)
 	proposalRootString := "unknown"
 	if proposalRoot, err := response.Proposal.Root(); err == nil {
