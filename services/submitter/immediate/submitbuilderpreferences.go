@@ -22,6 +22,8 @@ import (
 )
 
 // SubmitBuilderPreferences submits builder preferences to each configured beacon node.
+// Nodes are called in turn with no per-call timeout, like the other immediate submissions,
+// so a stalled node delays the rest until ctx ends or the HTTP client times out.
 func (s *Service) SubmitBuilderPreferences(ctx context.Context, entries []*gloas.BuilderPreferencesEntry) map[string]error {
 	outcomes := make(map[string]error, len(s.builderPreferencesSubmitters))
 	for address, submitter := range s.builderPreferencesSubmitters {
