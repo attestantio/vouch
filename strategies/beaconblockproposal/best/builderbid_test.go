@@ -54,6 +54,7 @@ func TestEPBSProposalRejectsUntrustedBuilderBid(t *testing.T) {
 		builderKey   phase0.BLSPubKey
 		buildersErr  error
 		reason       string
+		outcome      string
 		errorMessage string
 	}{
 		{
@@ -81,6 +82,15 @@ func TestEPBSProposalRejectsUntrustedBuilderBid(t *testing.T) {
 			name:         "BuildersRouteMissing",
 			feeRecipient: publishedFeeRecipient,
 			buildersErr:  &api.Error{Method: "POST", StatusCode: http.StatusNotFound},
+		},
+		{
+			// A lookup cut off by the deadline is reported as a timeout, as a proposal request is.
+			name:         "BuildersLookupDeadline",
+			feeRecipient: publishedFeeRecipient,
+			buildersErr:  context.DeadlineExceeded,
+			reason:       "deadline_reached",
+			outcome:      "timeout",
+			errorMessage: "failed to look up the builder of a builder-backed ePBS proposal: builder 7: context deadline exceeded",
 		},
 		{
 			name:         "BuildersLookupFailed",
@@ -142,10 +152,14 @@ func TestEPBSProposalRejectsUntrustedBuilderBid(t *testing.T) {
 				return
 			}
 			require.Same(t, selfBuilt, response.Data)
+			outcome := "rejected"
+			if test.outcome != "" {
+				outcome = test.outcome
+			}
 			require.True(t, capture.HasLog(map[string]any{
 				"message":          "ePBS proposal provider completed",
 				"provider":         "remote",
-				"outcome":          "rejected",
+				"outcome":          outcome,
 				"rejection_reason": test.reason,
 				"error":            test.errorMessage,
 			}))
