@@ -15,7 +15,6 @@ package first_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"math/big"
 	"runtime"
@@ -485,7 +484,11 @@ func TestEPBSProposalFailureObservability(t *testing.T) {
 				}
 				require.NotNil(t, rejectionEntry)
 				require.Equal(t, "p2p_builder", rejectionEntry["source"])
-				require.Equal(t, json.Number("7"), rejectionEntry["builder_index"])
+				require.True(t, capture.HasLog(map[string]any{
+					"message":       "ePBS proposal provider completed",
+					"outcome":       "rejected",
+					"builder_index": uint64(7),
+				}))
 				require.Equal(t, false, rejectionEntry["value_known"])
 				require.Equal(t, "unknown", rejectionEntry["execution_value"])
 				require.Equal(t, false, rejectionEntry["payload_included"])

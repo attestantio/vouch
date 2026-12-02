@@ -414,11 +414,15 @@ func TestSubmitProposal(t *testing.T) {
 }
 
 type capturingProposalSubmitter struct {
-	opts *api.SubmitProposalOpts
+	calls      int
+	proposal   *api.VersionedSignedProposal
+	builderURL string
 }
 
 func (s *capturingProposalSubmitter) SubmitProposal(_ context.Context, opts *api.SubmitProposalOpts) error {
-	s.opts = opts
+	s.calls++
+	s.proposal = opts.Proposal
+	s.builderURL = opts.BuilderURL
 
 	return nil
 }
@@ -439,11 +443,13 @@ func TestSubmitProposalPassesOptions(t *testing.T) {
 	require.NoError(t, err)
 
 	require.EqualError(t, s.SubmitProposal(context.Background(), nil), "no proposal supplied")
-	require.Nil(t, proposalSubmitter.opts)
+	require.Zero(t, proposalSubmitter.calls)
 
-	opts := &api.SubmitProposalOpts{Proposal: &api.VersionedSignedProposal{}, BuilderURL: "https://builder.example"}
-	require.NoError(t, s.SubmitProposal(context.Background(), opts))
-	require.Equal(t, opts, proposalSubmitter.opts)
+	proposal := &api.VersionedSignedProposal{}
+	require.NoError(t, s.SubmitProposal(context.Background(), &api.SubmitProposalOpts{Proposal: proposal, BuilderURL: "https://builder.example"}))
+	require.Equal(t, 1, proposalSubmitter.calls)
+	require.Same(t, proposal, proposalSubmitter.proposal)
+	require.Equal(t, "https://builder.example", proposalSubmitter.builderURL)
 }
 
 func TestSubmitAttestations(t *testing.T) {

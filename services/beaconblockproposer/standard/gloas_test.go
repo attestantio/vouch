@@ -672,11 +672,9 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 		{URL: "http://port80.example:80"},
 		{URL: "https://dup.example"},
 		{URL: "https://DUP.example:443/"},
-		// The config check accepts this, but url.Parse rejects its fragment, so matching must
-		// skip it.
-		{URL: "https://unparseable.example/?q=1#%ZZ"},
 		{URL: "https://escaped.example/team%2Fa"},
 		{URL: "http://[fe80::1%25Build0]:8080"},
+		{URL: "http://node%25tag.Example:8080"},
 	}
 
 	tests := []struct {
@@ -819,6 +817,27 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			result:             "unmatched",
 		},
 		{
+			// The config check accepts this URL, but url.Parse rejects its fragment, so matching
+			// must skip it.
+			name:               "UnparseableConfiguredURL",
+			builders:           []*beaconblockproposer.EPBSBuilder{{URL: "https://unparseable.example/?q=1#%ZZ"}},
+			returnedBuilderURL: "https://unparseable.example/",
+			echoedBuilderURL:   "https://unparseable.example/",
+			selectedLogURL:     "https://unparseable.example/",
+			warning:            noMatch,
+			warningLogURL:      "https://unparseable.example/",
+			result:             "unmatched",
+		},
+		{
+			// Only an IPv6 literal has a zone; elsewhere % is part of the host.
+			name:               "PercentInHostname",
+			builders:           builders,
+			returnedBuilderURL: "http://node%25tag.example:8080",
+			echoedBuilderURL:   "http://node%25tag.Example:8080",
+			selectedLogURL:     "http://node%25tag.Example:8080",
+			result:             "normalized",
+		},
+		{
 			// Logs keep the escaped path, which tells it apart from /team/a.
 			name:               "EscapedPathUnmatched",
 			builders:           builders,
@@ -856,6 +875,16 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			selectedLogURL:     "http://[fe80::2%25Build0]:8080",
 			warning:            noMatch,
 			warningLogURL:      "http://[fe80::2%25Build0]:8080",
+			result:             "unmatched",
+		},
+		{
+			name:               "IPv6NoZone",
+			builders:           builders,
+			returnedBuilderURL: "http://[FE80::3]:9090",
+			echoedBuilderURL:   "http://[FE80::3]:9090",
+			selectedLogURL:     "http://[FE80::3]:9090",
+			warning:            noMatch,
+			warningLogURL:      "http://[FE80::3]:9090",
 			result:             "unmatched",
 		},
 		{

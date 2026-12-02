@@ -127,6 +127,15 @@ func TestBuilderURL(t *testing.T) {
 			},
 			expected: "https://header.example",
 		},
+		{
+			// Without the header, other spellings are checked in sorted key order.
+			name: "ConflictingSpellingsNoHeader",
+			metadata: map[string]any{
+				"eth-builder-url": "https://lower.example",
+				"ETH-BUILDER-URL": "https://upper.example",
+			},
+			expected: "https://upper.example",
+		},
 	}
 
 	for _, test := range tests {

@@ -471,13 +471,13 @@ func parsedBuilderURL(builderURL string) (*url.URL, bool) {
 // still echoes the URL, with an "unmatched" warning that tells the operator to write the URL in
 // canonical form, so it costs only Lodestar's forward.
 func normalizedBuilderURL(parsed url.URL) string {
-	// url.Parse has already lowercased the scheme.  An IPv6 zone names a network interface and
-	// can be case-sensitive, so keep its case.
-	host, zone, hasZone := strings.Cut(parsed.Host, "%")
-	parsed.Host = strings.ToLower(host)
-	if hasZone {
-		parsed.Host += "%" + zone
+	// url.Parse has already lowercased the scheme.  An IPv6 literal's zone names a network
+	// interface and can be case-sensitive, so keep its case.
+	address, zoneAndPort := parsed.Host, ""
+	if i := strings.Index(address, "%"); i >= 0 && strings.HasPrefix(address, "[") {
+		address, zoneAndPort = address[:i], address[i:]
 	}
+	parsed.Host = strings.ToLower(address) + zoneAndPort
 	switch parsed.Scheme {
 	case "http":
 		parsed.Host = strings.TrimSuffix(parsed.Host, ":80")

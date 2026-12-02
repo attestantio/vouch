@@ -16,6 +16,7 @@ package logger
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strconv"
 	"sync"
@@ -38,6 +39,9 @@ func (c *LogCapture) Write(p []byte) (int, error) {
 	decoder := json.NewDecoder(bytes.NewReader(p))
 	decoder.UseNumber()
 	err := decoder.Decode(&entry)
+	if err == nil && decoder.More() {
+		err = errors.New("trailing data after log entry")
+	}
 	if err != nil {
 		return -1, err
 	}

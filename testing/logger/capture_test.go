@@ -44,8 +44,9 @@ func TestHasLog(t *testing.T) {
 			fields: map[string]any{"ratio": 0.25},
 		},
 		{
+			// A string parses to no number, which must not match zero.
 			name:   "FloatAgainstString",
-			fields: map[string]any{"name": 0.5},
+			fields: map[string]any{"name": 0.0},
 		},
 		{
 			name: "MismatchedField",
@@ -81,9 +82,16 @@ func TestHasLogMaxUint64(t *testing.T) {
 	require.True(t, capture.HasLog(map[string]any{"value": uint64(math.MaxUint64)}))
 }
 
+func TestWriteRejectsTrailingData(t *testing.T) {
+	capture := &LogCapture{}
+	_, err := capture.Write([]byte(`{"message":"first"}{"message":"second"}`))
+	require.Error(t, err)
+	require.Empty(t, capture.Entries())
+}
+
 // TestHasLogLargeIntegersExact tells apart integers that round to the same float64.
 func TestHasLogLargeIntegersExact(t *testing.T) {
-	capture := &LogCapture{entries: make([]map[string]any, 0)}
+	capture := &LogCapture{}
 	_, err := fmt.Fprintf(capture, `{"unsigned":%d,"signed":%d}`, uint64(math.MaxUint64-1), int64(1<<53+1))
 	require.NoError(t, err)
 

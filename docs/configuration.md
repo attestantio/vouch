@@ -127,9 +127,10 @@ submitter:
     beacon-node-addresses: ['localhost:4000', 'localhost:5051', 'localhost:5052']
   proposal:
     # beacon-node-addresses are the addresses to which to submit beacon block proposals.  When a
-    # direct builder wins a Gloas proposal, each of these nodes receives that builder's URL in the
-    # Eth-Builder-Url header, as configured and including any credentials in it, so it can forward
-    # the signed block to the builder.
+    # builder wins a Gloas proposal through the Builder API, each of these nodes receives the
+    # builder's URL in the Eth-Builder-Url header, including any credentials in it, so it can
+    # forward the signed block to the builder.  The URL is the configured one when the returned URL
+    # matches a configured builder, and the returned one otherwise.
     beacon-node-addresses: ['localhost:4000', 'localhost:5051', 'localhost:5052']
   proposalpreparation:
     # beacon-node-addresses are the addresses to which to submit beacon proposal preparations.
