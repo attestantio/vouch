@@ -90,12 +90,12 @@ func (s *Service) PublishBuilderPreferences(ctx context.Context,
 		s.log.Warn().Uint64("proposal_slot", uint64(slot)).Err(errors.Wrap(err, "failed to sign direct-builder request authorization")).Msg("Failed to sign builder preferences")
 		return
 	}
-	keys, entries := s.unreachedBuilderPreferences(slot, pubkey, builders, auths)
+	entries := s.unreachedBuilderPreferences(slot, pubkey, builders, auths)
 	if len(entries) == 0 {
 		return
 	}
 	outcomes := s.builderPreferencesSubmitter.SubmitBuilderPreferences(ctx, entries)
-	s.recordBuilderPreferences(keys, outcomes)
+	s.recordBuilderPreferences(entries, outcomes)
 }
 
 // claimBuilderPreferencesAttempt prunes passed slots, and reports whether the proposal slot is
@@ -133,14 +133,10 @@ func (s *Service) unreachedBuilderPreferences(slot phase0.Slot,
 	pubkey phase0.BLSPubKey,
 	builders []*beaconblockproposer.EPBSBuilder,
 	auths []*gloas.SignedBuilderRequestAuth,
-) (
-	[]builderPreferenceKey,
-	[]*gloas.BuilderPreferencesEntry,
-) {
+) []*gloas.BuilderPreferencesEntry {
 	s.builderPreferencesMu.Lock()
 	defer s.builderPreferencesMu.Unlock()
 
-	keys := make([]builderPreferenceKey, 0, len(builders))
 	entries := make([]*gloas.BuilderPreferencesEntry, 0, len(builders))
 	for i, builder := range builders {
 		key := newBuilderPreferenceKey(slot, pubkey, builder)
@@ -152,7 +148,6 @@ func (s *Service) unreachedBuilderPreferences(slot phase0.Slot,
 		if preference.reached {
 			continue
 		}
-		keys = append(keys, key)
 		entries = append(entries, &gloas.BuilderPreferencesEntry{
 			ProposerPubkey:      pubkey,
 			URL:                 []byte(builder.URL),
@@ -161,14 +156,23 @@ func (s *Service) unreachedBuilderPreferences(slot phase0.Slot,
 		})
 	}
 
-	return keys, entries
+	return entries
 }
 
 // recordBuilderPreferences records which submitted entries reached their builder, and warns once
 // for each entry that did not.  Node errors can echo builder URLs, so only hosts are logged.
-func (s *Service) recordBuilderPreferences(keys []builderPreferenceKey, outcomes map[string]error) {
-	reached := make([]bool, len(keys))
-	warn := make([]bool, len(keys))
+func (s *Service) recordBuilderPreferences(entries []*gloas.BuilderPreferencesEntry, outcomes map[string]error) {
+	keys := make([]builderPreferenceKey, len(entries))
+	for i, entry := range entries {
+		keys[i] = builderPreferenceKey{
+			slot:     entry.Auth.Message.Slot,
+			pubkey:   entry.ProposerPubkey,
+			url:      string(entry.URL),
+			authData: string(entry.Auth.Message.Data),
+		}
+	}
+	reached := make([]bool, len(entries))
+	warn := make([]bool, len(entries))
 	s.builderPreferencesMu.Lock()
 	for i, key := range keys {
 		preference, exists := s.builderPreferences[key]
