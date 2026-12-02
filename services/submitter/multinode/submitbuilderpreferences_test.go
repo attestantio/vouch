@@ -34,8 +34,8 @@ func TestSubmitBuilderPreferencesSubmitsToEveryNode(t *testing.T) {
 	ctx := context.Background()
 	client, err := mocketh2client.New(ctx)
 	require.NoError(t, err)
-	accepting := &recordingBuilderPreferencesSubmitter{}
-	missingRoute := &recordingBuilderPreferencesSubmitter{err: &api.Error{StatusCode: 404}}
+	accepting := &mock.BuilderPreferencesSubmitter{}
+	missingRoute := &mock.BuilderPreferencesSubmitter{Err: &api.Error{StatusCode: 404}}
 
 	service, err := multinode.New(ctx,
 		multinode.WithLogLevel(zerolog.Disabled),
@@ -61,26 +61,16 @@ func TestSubmitBuilderPreferencesSubmitsToEveryNode(t *testing.T) {
 
 	require.Len(t, outcomes, 2)
 	require.NoError(t, outcomes["accepting"])
-	require.Equal(t, missingRoute.err, outcomes["missing-route"])
-	require.Equal(t, entries, accepting.entries)
-	require.Equal(t, entries, missingRoute.entries)
-}
-
-type recordingBuilderPreferencesSubmitter struct {
-	entries []*gloas.BuilderPreferencesEntry
-	err     error
-}
-
-func (s *recordingBuilderPreferencesSubmitter) SubmitBuilderPreferences(_ context.Context, opts *api.SubmitBuilderPreferencesOpts) error {
-	s.entries = opts.Entries
-	return s.err
+	require.Equal(t, missingRoute.Err, outcomes["missing-route"])
+	require.Equal(t, entries, accepting.Entries)
+	require.Equal(t, entries, missingRoute.Entries)
 }
 
 func TestSubmitBuilderPreferencesKeepsTheCallerDeadline(t *testing.T) {
 	ctx := context.Background()
 	client, err := mocketh2client.New(ctx)
 	require.NoError(t, err)
-	node := &recordingBuilderPreferencesSubmitter{}
+	node := &mock.BuilderPreferencesSubmitter{}
 	service, err := multinode.New(ctx,
 		multinode.WithLogLevel(zerolog.Disabled),
 		multinode.WithClientMonitor(nullmetrics.New()),
@@ -105,5 +95,5 @@ func TestSubmitBuilderPreferencesKeepsTheCallerDeadline(t *testing.T) {
 	outcomes := service.SubmitBuilderPreferences(expired, []*gloas.BuilderPreferencesEntry{{URL: []byte("https://builder.example")}})
 
 	require.ErrorIs(t, outcomes["node"], context.DeadlineExceeded)
-	require.Nil(t, node.entries)
+	require.Nil(t, node.Entries)
 }

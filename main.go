@@ -1893,9 +1893,7 @@ func selectSubmitterStrategy(ctx context.Context, monitor metrics.Service, eth2C
 			return nil, mapErr
 		}
 		params = append(params, immediatesubmitter.WithProposerPreferencesSubmitters(proposerPreferencesSubmitters))
-		builderPreferencesSubmitters, mapErr := addressToClientMapper[eth2client.BuilderPreferencesSubmitter](ctx, monitor,
-			util.BeaconNodeAddressesForBeaconBlockProposal(),
-			"builder preferences submitter strategy")
+		builderPreferencesSubmitters, mapErr := startBuilderPreferencesSubmitters(ctx, monitor, eth2Client)
 		if mapErr != nil {
 			return nil, mapErr
 		}
@@ -2233,17 +2231,31 @@ func startMultinodeOptionalSubmitters(ctx context.Context, monitor metrics.Servi
 		}
 		optionalSubmitters.proposerPreferences = proposerPreferences
 	}
-	if _, ok := eth2Client.(eth2client.BuilderPreferencesSubmitter); ok {
-		builderPreferences, err := addressToClientMapper[eth2client.BuilderPreferencesSubmitter](ctx, monitor,
-			util.BeaconNodeAddressesForBeaconBlockProposal(),
-			"builder preferences submitter strategy")
-		if err != nil {
-			return nil, err
-		}
-		optionalSubmitters.builderPreferences = builderPreferences
+	builderPreferences, err := startBuilderPreferencesSubmitters(ctx, monitor, eth2Client)
+	if err != nil {
+		return nil, err
 	}
+	optionalSubmitters.builderPreferences = builderPreferences
 
 	return optionalSubmitters, nil
+}
+
+// startBuilderPreferencesSubmitters maps each proposal beacon node to its builder preferences
+// submitter.  It returns nil if the client cannot submit builder preferences.
+func startBuilderPreferencesSubmitters(ctx context.Context,
+	monitor metrics.Service,
+	eth2Client eth2client.Service,
+) (
+	map[string]eth2client.BuilderPreferencesSubmitter,
+	error,
+) {
+	if _, ok := eth2Client.(eth2client.BuilderPreferencesSubmitter); !ok {
+		return nil, nil
+	}
+
+	return addressToClientMapper[eth2client.BuilderPreferencesSubmitter](ctx, monitor,
+		util.BeaconNodeAddressesForBeaconBlockProposal(),
+		"builder preferences submitter strategy")
 }
 
 // runCommands potentially runs commands.
