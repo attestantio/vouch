@@ -90,3 +90,52 @@ func TestSafeError(t *testing.T) {
 		})
 	}
 }
+
+func TestBuilderURL(t *testing.T) {
+	tests := []struct {
+		name     string
+		metadata map[string]any
+		expected string
+	}{
+		{
+			name:     "Header",
+			metadata: map[string]any{"Eth-Builder-Url": "https://builder.example", "Eth-Consensus-Version": "gloas"},
+			expected: "https://builder.example",
+		},
+		{
+			name:     "NoBuilderURL",
+			metadata: map[string]any{"Eth-Consensus-Version": "gloas"},
+		},
+		{
+			name:     "OtherCasing",
+			metadata: map[string]any{"eth-builder-url": "https://builder.example"},
+			expected: "https://builder.example",
+		},
+		{
+			name:     "EmptyHeaderOtherCasing",
+			metadata: map[string]any{"Eth-Builder-Url": "", "eth-builder-url": "https://builder.example"},
+			expected: "https://builder.example",
+		},
+		{
+			// The response body's top-level keys are merged into the metadata, so another
+			// spelling can carry a different value; the header wins.
+			name: "ConflictingSpellings",
+			metadata: map[string]any{
+				"Eth-Builder-Url": "https://header.example",
+				"eth-builder-url": "https://body.example",
+				"ETH-BUILDER-URL": "https://other.example",
+			},
+			expected: "https://header.example",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			// Map iteration order is random, so repeat to catch an order-dependent answer.
+			for range 64 {
+				require.Equal(t, test.expected, beaconblockproposer.BuilderURL(test.metadata))
+				require.Equal(t, test.expected != "", beaconblockproposer.BuilderURLPresent(test.metadata))
+			}
+		})
+	}
+}

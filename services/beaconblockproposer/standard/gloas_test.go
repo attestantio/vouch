@@ -672,6 +672,11 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 		{URL: "http://port80.example:80"},
 		{URL: "https://dup.example"},
 		{URL: "https://DUP.example:443/"},
+		// The config check accepts this, but url.Parse rejects its fragment, so matching must
+		// skip it.
+		{URL: "https://unparseable.example/?q=1#%ZZ"},
+		{URL: "https://escaped.example/team%2Fa"},
+		{URL: "http://[fe80::1%25Build0]:8080"},
 	}
 
 	tests := []struct {
@@ -814,6 +819,44 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			result:             "unmatched",
 		},
 		{
+			// Logs keep the escaped path, which tells it apart from /team/a.
+			name:               "EscapedPathUnmatched",
+			builders:           builders,
+			returnedBuilderURL: "https://escaped.example/team/a",
+			echoedBuilderURL:   "https://escaped.example/team/a",
+			selectedLogURL:     "https://escaped.example/team/a",
+			warning:            noMatch,
+			warningLogURL:      "https://escaped.example/team/a",
+			result:             "unmatched",
+		},
+		{
+			name:               "EscapedPathExact",
+			builders:           builders,
+			returnedBuilderURL: "https://escaped.example/team%2Fa",
+			echoedBuilderURL:   "https://escaped.example/team%2Fa",
+			selectedLogURL:     "https://escaped.example/team%2Fa",
+			result:             "exact",
+		},
+		{
+			// An IPv6 zone names a network interface, and its case can matter.
+			name:               "IPv6ZoneCase",
+			builders:           builders,
+			returnedBuilderURL: "http://[fe80::1%25build0]:8080",
+			echoedBuilderURL:   "http://[fe80::1%25build0]:8080",
+			selectedLogURL:     "http://[fe80::1%25build0]:8080",
+			warning:            noMatch,
+			warningLogURL:      "http://[fe80::1%25build0]:8080",
+			result:             "unmatched",
+		},
+		{
+			name:               "IPv6HostCase",
+			builders:           builders,
+			returnedBuilderURL: "http://[FE80::1%25Build0]:8080/",
+			echoedBuilderURL:   "http://[fe80::1%25Build0]:8080",
+			selectedLogURL:     "http://[fe80::1%25Build0]:8080",
+			result:             "normalized",
+		},
+		{
 			name:               "NotHTTP",
 			builders:           builders,
 			returnedBuilderURL: "ftp://builder.example/gloas",
@@ -900,9 +943,9 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			builders:           builders,
 			returnedBuilderURL: "https://builder.example/!~",
 			echoedBuilderURL:   "https://builder.example/!~",
-			selectedLogURL:     "https://builder.example/%21~",
+			selectedLogURL:     "https://builder.example/!~",
 			warning:            noMatch,
-			warningLogURL:      "https://builder.example/%21~",
+			warningLogURL:      "https://builder.example/!~",
 			result:             "unmatched",
 		},
 		{
@@ -1010,6 +1053,7 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			for _, entry := range capture.Entries() {
 				require.NotContains(t, fmt.Sprint(entry), "secret@")
 				require.NotContains(t, fmt.Sprint(entry), "key=secret")
+				require.NotContains(t, fmt.Sprint(entry), "#secret")
 				require.NotContains(t, fmt.Sprint(entry), "X-Injected")
 			}
 		})

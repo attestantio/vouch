@@ -471,8 +471,13 @@ func parsedBuilderURL(builderURL string) (*url.URL, bool) {
 // still echoes the URL, with an "unmatched" warning that tells the operator to write the URL in
 // canonical form, so it costs only Lodestar's forward.
 func normalizedBuilderURL(parsed url.URL) string {
-	// url.Parse has already lowercased the scheme.
-	parsed.Host = strings.ToLower(parsed.Host)
+	// url.Parse has already lowercased the scheme.  An IPv6 zone names a network interface and
+	// can be case-sensitive, so keep its case.
+	host, zone, hasZone := strings.Cut(parsed.Host, "%")
+	parsed.Host = strings.ToLower(host)
+	if hasZone {
+		parsed.Host += "%" + zone
+	}
 	switch parsed.Scheme {
 	case "http":
 		parsed.Host = strings.TrimSuffix(parsed.Host, ":80")
@@ -486,7 +491,8 @@ func normalizedBuilderURL(parsed url.URL) string {
 	return parsed.String()
 }
 
-// loggableBuilderURL drops the parts of a builder URL that can hold credentials.
+// loggableBuilderURL drops a builder URL's userinfo, query and fragment, which can hold
+// credentials.  It keeps the path.
 func loggableBuilderURL(builderURL string) string {
 	if builderURL == "" {
 		return ""
@@ -497,7 +503,7 @@ func loggableBuilderURL(builderURL string) string {
 		return "<invalid>"
 	}
 
-	return (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host, Path: parsed.Path}).String()
+	return (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host, Path: parsed.Path, RawPath: parsed.RawPath}).String()
 }
 
 func (s *Service) obtainEPBSProposal(ctx context.Context,

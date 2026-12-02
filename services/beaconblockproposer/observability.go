@@ -15,7 +15,9 @@ package beaconblockproposer
 
 import (
 	"context"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/attestantio/vouch/util"
@@ -112,15 +114,17 @@ func BuilderURLPresent(metadata map[string]any) bool {
 
 // BuilderURL returns the non-empty Eth-Builder-Url in beacon node response metadata, or "".
 func BuilderURL(metadata map[string]any) string {
-	// Metadata keys come from response headers, which can arrive with any casing, so more than
-	// one spelling of the key can be present.  Map iteration order is random, so returning on the
-	// first match would make the answer depend on that order: keep looking until one carries a
-	// value.
-	for key, value := range metadata {
+	// The header arrives under its canonical spelling.  Other spellings can come from the
+	// response body's top-level keys, which are merged into the metadata, so the header wins,
+	// and the rest are checked in a fixed order rather than in random map order.
+	if builderURL, isString := metadata["Eth-Builder-Url"].(string); isString && builderURL != "" {
+		return builderURL
+	}
+	for _, key := range slices.Sorted(maps.Keys(metadata)) {
 		if !strings.EqualFold(key, "Eth-Builder-Url") {
 			continue
 		}
-		if builderURL, isString := value.(string); isString && builderURL != "" {
+		if builderURL, isString := metadata[key].(string); isString && builderURL != "" {
 			return builderURL
 		}
 	}
