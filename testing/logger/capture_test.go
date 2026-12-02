@@ -14,6 +14,7 @@
 package logger
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"sync"
@@ -50,7 +51,7 @@ func TestHasLog(t *testing.T) {
 			capture := &LogCapture{
 				entries: []map[string]any{{
 					"active": true,
-					"count":  float64(2),
+					"count":  json.Number("2"),
 					"name":   "vouch",
 				}},
 			}
@@ -68,6 +69,18 @@ func TestHasLogMaxUint64(t *testing.T) {
 	require.NoError(t, err)
 
 	require.True(t, capture.HasLog(map[string]any{"value": uint64(math.MaxUint64)}))
+}
+
+// TestHasLogLargeIntegersExact tells apart integers that round to the same float64.
+func TestHasLogLargeIntegersExact(t *testing.T) {
+	capture := &LogCapture{entries: make([]map[string]any, 0)}
+	_, err := fmt.Fprintf(capture, `{"unsigned":%d,"signed":%d}`, uint64(math.MaxUint64-1), int64(1<<53+1))
+	require.NoError(t, err)
+
+	require.False(t, capture.HasLog(map[string]any{"unsigned": uint64(math.MaxUint64)}))
+	require.True(t, capture.HasLog(map[string]any{"unsigned": uint64(math.MaxUint64 - 1)}))
+	require.False(t, capture.HasLog(map[string]any{"signed": int64(1 << 53)}))
+	require.True(t, capture.HasLog(map[string]any{"signed": int64(1<<53 + 1)}))
 }
 
 // TestEntriesDuringConcurrentWrite reads Entries while another goroutine is still capturing
