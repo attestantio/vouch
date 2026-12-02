@@ -165,6 +165,8 @@ If Vouch cannot sign the authorization for a proposal, it logs a warning and req
 
 In the epoch before a proposal, Vouch signs the authorization for each direct builder and submits builder preferences, carrying the entry's `max_execution_payment`, through every beacon node it uses for proposals. Each beacon node forwards them to the builder. The proposal reuses these authorizations; it signs again only entries whose URL or `auth_data` changed. Vouch retries an entry that reached no builder at most once per slot until the proposal slot, and logs a warning naming the builder host the first time it fails. A failed submission never stops the proposal. Vouch makes no submission for a proposer with no direct builders.
 
+With multiple Vouch instances, every instance submits builder preferences for every proposal, so an instance that takes over a proposal already has its authorizations signed. Give every instance the same execution configuration: a builder keeps the last preferences it receives, so instances with different `max_execution_payment` values leave the builder with whichever arrived last.
+
 Each field resolves independently, and the first value present wins:
 
 | Field | 1 | 2 | 3 | 4 |
