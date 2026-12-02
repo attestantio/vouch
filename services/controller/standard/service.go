@@ -79,6 +79,7 @@ type Service struct {
 	syncCommitteesSubscriber     synccommitteesubscriber.Service
 	payloadAttester              payloadattester.Service
 	beaconBlockProposer          beaconblockproposer.Service
+	builderPreferences           beaconblockproposer.BuilderPreferencesPublisher
 	proposerPreferences          proposerpreferences.Publisher
 	attestationAggregator        attestationaggregator.Service
 	beaconCommitteeSubscriber    beaconcommitteesubscriber.Service
@@ -246,6 +247,10 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 		payloadAttestations:               make(map[phase0.Slot]*payloadAttestation),
 		proposerPreferencesDependentRoots: make(map[phase0.Epoch]phase0.Root),
 		proposerPreferencesDutiesCache:    make(map[proposerDutiesCacheKey][]*apiv1.ProposerDuty),
+	}
+
+	if publisher, ok := parameters.beaconBlockProposer.(beaconblockproposer.BuilderPreferencesPublisher); ok {
+		s.builderPreferences = publisher
 	}
 
 	// Subscribe to head events.  This allows us to go early for attestations if a block arrives, as well as

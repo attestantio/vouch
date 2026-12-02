@@ -1,4 +1,5 @@
 dev:
+  - submit gloas builder preferences, carrying each direct builder's max_execution_payment, through the beacon nodes in the epoch before a proposal; the proposal reuses the request authorizations signed for them, and signs any that are missing concurrently
   - update go-eth2-client to v0.30.4; gloas ePBS proposal selection still treats a proposal with an unknown execution value as unranked, now that go-eth2-client counts an unknown value as zero in Value()
   - wait from the gloas attestation deadline on gloas slots in static-delay multi-instance, rather than from the pre-gloas one; align the pre-gloas deadline with the controller, including controller.max-attestation-delay, and refuse to start when gloas is scheduled and SLOT_DURATION_MS differs from SECONDS_PER_SLOT
   - refuse to start static-delay multi-instance when the attestation deadline plus multiinstance.static-delay.attester-delay reaches the end of the slot, where a takeover attestation would always be late

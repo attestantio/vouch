@@ -18,7 +18,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/attestantio/go-eth2-client/spec/gloas"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
@@ -26,6 +28,7 @@ import (
 	"github.com/attestantio/vouch/testing/logger"
 	"github.com/attestantio/vouch/testutil"
 	zerologger "github.com/rs/zerolog/log"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	e2wtypes "github.com/wealdtech/go-eth2-wallet-types/v2"
 )
@@ -135,4 +138,102 @@ type recordingBuilderConfigSigner struct {
 func (s *recordingBuilderConfigSigner) SignBuilderRequestAuth(_ context.Context, _ e2wtypes.Account, auth *gloas.BuilderRequestAuth) (phase0.BLSSignature, error) {
 	s.slots = append(s.slots, auth.Slot)
 	return phase0.BLSSignature{}, nil
+}
+
+func TestBuilderConfigSignsBuildersConcurrently(t *testing.T) {
+	accounts, err := testutil.CreateTestWalletAndAccounts([]phase0.ValidatorIndex{1}, "0x25295f0d1d592a90b333e26e85149708208e9f8e8bc18f6c77bd62f8ad7a6866")
+	require.NoError(t, err)
+	builders := make([]*beaconblockproposer.EPBSBuilder, 4)
+	for i := range builders {
+		builders[i] = &beaconblockproposer.EPBSBuilder{URL: fmt.Sprintf("https://builder%d.example", i), AuthData: []byte{byte(i)}}
+	}
+	signer := newBarrierBuilderConfigSigner(len(builders))
+	service := &Service{
+		executionConfigProvider: &builderConfigProvider{config: &beaconblockproposer.ProposerConfig{
+			EPBSBuilderConfig: &beaconblockproposer.EPBSBuilderConfig{BuilderBoostFactor: 100, Builders: builders},
+		}},
+		builderRequestAuthSigner: signer,
+	}
+	duty := beaconblockproposer.NewDuty(1, 0)
+	duty.SetAccount(accounts[1])
+
+	// Each signature is released only once every builder is being signed, so serial signing times out.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	config, err := service.builderConfig(ctx, duty)
+	require.NoError(t, err)
+	require.Len(t, config.Builders, len(builders))
+	for i, entry := range config.Builders {
+		require.Equal(t, fmt.Sprintf("https://builder%d.example", i), string(entry.URL))
+		require.Equal(t, phase0.BLSSignature{byte(i)}, entry.Auth.Signature)
+	}
+}
+
+// barrierBuilderConfigSigner blocks each call until all expected calls are in flight, and
+// signs with the first byte of the auth data so entries can be matched to builders.
+type barrierBuilderConfigSigner struct {
+	mu       sync.Mutex
+	pending  int
+	released chan struct{}
+}
+
+func newBarrierBuilderConfigSigner(expected int) *barrierBuilderConfigSigner {
+	return &barrierBuilderConfigSigner{pending: expected, released: make(chan struct{})}
+}
+
+func (s *barrierBuilderConfigSigner) SignBuilderRequestAuth(ctx context.Context, _ e2wtypes.Account, auth *gloas.BuilderRequestAuth) (phase0.BLSSignature, error) {
+	s.mu.Lock()
+	s.pending--
+	if s.pending == 0 {
+		close(s.released)
+	}
+	s.mu.Unlock()
+	select {
+	case <-s.released:
+		return phase0.BLSSignature{auth.Data[0]}, nil
+	case <-ctx.Done():
+		return phase0.BLSSignature{}, ctx.Err()
+	}
+}
+
+func TestBuilderConfigStopsSigningOnFirstFailure(t *testing.T) {
+	accounts, err := testutil.CreateTestWalletAndAccounts([]phase0.ValidatorIndex{1}, "0x25295f0d1d592a90b333e26e85149708208e9f8e8bc18f6c77bd62f8ad7a6866")
+	require.NoError(t, err)
+	service := &Service{
+		log: zerologger.With().Logger(),
+		executionConfigProvider: &builderConfigProvider{config: &beaconblockproposer.ProposerConfig{
+			EPBSBuilderConfig: &beaconblockproposer.EPBSBuilderConfig{BuilderBoostFactor: 100, Builders: []*beaconblockproposer.EPBSBuilder{
+				{URL: "https://failing.example", AuthData: []byte{0x00}},
+				{URL: "https://stalled.example", AuthData: []byte{0x01}},
+			}},
+		}},
+		builderRequestAuthSigner: failOrStallBuilderConfigSigner{},
+	}
+	duty := beaconblockproposer.NewDuty(1, 0)
+	duty.SetAccount(accounts[1])
+
+	done := make(chan *gloas.BuilderConfig, 1)
+	go func() {
+		config, err := service.builderConfig(t.Context(), duty)
+		assert.NoError(t, err)
+		done <- config
+	}()
+	select {
+	case config := <-done:
+		require.Empty(t, config.Builders)
+	case <-time.After(time.Second):
+		require.Fail(t, "a stalled signer held up the proposal after another signer failed")
+	}
+}
+
+// failOrStallBuilderConfigSigner fails for auth data 0x00 and otherwise waits for cancellation.
+type failOrStallBuilderConfigSigner struct{}
+
+func (failOrStallBuilderConfigSigner) SignBuilderRequestAuth(ctx context.Context, _ e2wtypes.Account, auth *gloas.BuilderRequestAuth) (phase0.BLSSignature, error) {
+	if auth.Data[0] == 0x00 {
+		return phase0.BLSSignature{}, errors.New("signer unavailable")
+	}
+	<-ctx.Done()
+
+	return phase0.BLSSignature{}, ctx.Err()
 }

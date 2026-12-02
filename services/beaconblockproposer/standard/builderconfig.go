@@ -21,6 +21,8 @@ import (
 	"github.com/attestantio/vouch/services/beaconblockproposer"
 	"github.com/attestantio/vouch/util"
 	"github.com/pkg/errors"
+	e2wtypes "github.com/wealdtech/go-eth2-wallet-types/v2"
+	"golang.org/x/sync/errgroup"
 )
 
 func (s *Service) builderConfig(ctx context.Context, duty *beaconblockproposer.Duty) (*gloas.BuilderConfig, error) {
@@ -45,27 +47,22 @@ func (s *Service) builderConfig(ctx context.Context, duty *beaconblockproposer.D
 		if builder == nil {
 			return nil, errors.Errorf("direct builder %d is missing", i)
 		}
-		auth := &gloas.BuilderRequestAuth{
-			Data: append([]byte(nil), builder.AuthData...),
-			Slot: duty.Slot(),
-		}
-		signature, err := s.builderRequestAuthSigner.SignBuilderRequestAuth(ctx, duty.Account(), auth)
-		if err != nil {
-			// Local and P2P bids do not need the authorization, so the proposal goes ahead without
-			// direct builders.  The signer only sees the message root, so its error cannot hold
-			// the authorization data.
-			s.log.Warn().Err(errors.Wrap(err, "failed to sign direct-builder request authorization")).
-				Msg("Failed to sign direct-builder request authorization; proposing without direct builders")
-			config.Builders = make([]*gloas.BuilderEntry, 0)
+	}
+	auths, err := s.builderRequestAuths(ctx, duty.Account(), duty.Slot(), resolved.Builders)
+	if err != nil {
+		// Local and P2P bids do not need the authorization, so the proposal goes ahead without
+		// direct builders.  The signer only sees the message root, so its error cannot hold
+		// the authorization data.
+		s.log.Warn().Err(errors.Wrap(err, "failed to sign direct-builder request authorization")).
+			Msg("Failed to sign direct-builder request authorization; proposing without direct builders")
+		config.Builders = make([]*gloas.BuilderEntry, 0)
 
-			return config, nil
-		}
+		return config, nil
+	}
+	for i, builder := range resolved.Builders {
 		config.Builders[i] = &gloas.BuilderEntry{
-			URL: append([]byte(nil), []byte(builder.URL)...),
-			Auth: &gloas.SignedBuilderRequestAuth{
-				Message:   auth,
-				Signature: signature,
-			},
+			URL:                 append([]byte(nil), []byte(builder.URL)...),
+			Auth:                auths[i],
 			BuilderPubkeys:      append([]phase0.BLSPubKey(nil), builder.BuilderPubkeys...),
 			MaxExecutionPayment: builder.MaxExecutionPayment,
 			MinBid:              builder.MinBid,
@@ -74,4 +71,52 @@ func (s *Service) builderConfig(ctx context.Context, duty *beaconblockproposer.D
 	}
 
 	return config, nil
+}
+
+// builderRequestAuths returns one request authorization per builder for the slot, in builder
+// order.  It reuses an authorization signed by PublishBuilderPreferences, and signs the others
+// concurrently.  It returns an error if any signing fails.
+func (s *Service) builderRequestAuths(ctx context.Context,
+	account e2wtypes.Account,
+	slot phase0.Slot,
+	builders []*beaconblockproposer.EPBSBuilder,
+) (
+	[]*gloas.SignedBuilderRequestAuth,
+	error,
+) {
+	pubkey := util.ValidatorPubkey(account)
+	auths := make([]*gloas.SignedBuilderRequestAuth, len(builders))
+	s.builderPreferencesMu.Lock()
+	for i, builder := range builders {
+		if preference, exists := s.builderPreferences[newBuilderPreferenceKey(slot, pubkey, builder)]; exists {
+			auths[i] = preference.auth
+		}
+	}
+	s.builderPreferencesMu.Unlock()
+
+	// The first failure cancels the other signings, as the caller then needs none of them.
+	group, ctx := errgroup.WithContext(ctx)
+	for i, builder := range builders {
+		if auths[i] != nil {
+			continue
+		}
+		group.Go(func() error {
+			auth := &gloas.BuilderRequestAuth{
+				Data: append([]byte(nil), builder.AuthData...),
+				Slot: slot,
+			}
+			signature, err := s.builderRequestAuthSigner.SignBuilderRequestAuth(ctx, account, auth)
+			if err != nil {
+				return err
+			}
+			auths[i] = &gloas.SignedBuilderRequestAuth{Message: auth, Signature: signature}
+
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, err
+	}
+
+	return auths, nil
 }

@@ -48,6 +48,7 @@ type Service struct {
 	payloadAttestationMessagesSubmitter   submitter.PayloadAttestationMessagesSubmitter
 	proposerPreferencesSubmitter          eth2client.ProposerPreferencesSubmitter
 	proposerPreferencesSubmitters         map[string]eth2client.ProposerPreferencesSubmitter
+	builderPreferencesSubmitters          map[string]eth2client.BuilderPreferencesSubmitter
 }
 
 // New creates a new submitter.
@@ -78,6 +79,7 @@ func New(_ context.Context, params ...Parameter) (*Service, error) {
 		payloadAttestationMessagesSubmitter:   parameters.payloadAttestationMessagesSubmitter,
 		proposerPreferencesSubmitter:          parameters.proposerPreferencesSubmitter,
 		proposerPreferencesSubmitters:         parameters.proposerPreferencesSubmitters,
+		builderPreferencesSubmitters:          parameters.builderPreferencesSubmitters,
 	}
 
 	return s, nil
