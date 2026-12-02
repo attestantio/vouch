@@ -413,6 +413,39 @@ func TestSubmitProposal(t *testing.T) {
 	}
 }
 
+type capturingProposalSubmitter struct {
+	opts *api.SubmitProposalOpts
+}
+
+func (s *capturingProposalSubmitter) SubmitProposal(_ context.Context, opts *api.SubmitProposalOpts) error {
+	s.opts = opts
+
+	return nil
+}
+
+func TestSubmitProposalPassesOptions(t *testing.T) {
+	proposalSubmitter := &capturingProposalSubmitter{}
+	s, err := newTestService(context.Background(),
+		immediate.WithLogLevel(zerolog.Disabled),
+		immediate.WithAttestationsSubmitter(mock.NewAttestationsSubmitter()),
+		immediate.WithProposalSubmitter(proposalSubmitter),
+		immediate.WithBeaconCommitteeSubscriptionsSubmitter(mock.NewBeaconCommitteeSubscriptionsSubmitter()),
+		immediate.WithAggregateAttestationsSubmitter(mock.NewAggregateAttestationsSubmitter()),
+		immediate.WithProposalPreparationsSubmitter(mock.NewProposalPreparationsSubmitter()),
+		immediate.WithSyncCommitteeSubscriptionsSubmitter(mock.NewSyncCommitteeSubscriptionsSubmitter()),
+		immediate.WithSyncCommitteeMessagesSubmitter(mock.NewSyncCommitteeMessagesSubmitter()),
+		immediate.WithSyncCommitteeContributionsSubmitter(mock.NewSyncCommitteeContributionsSubmitter()),
+	)
+	require.NoError(t, err)
+
+	require.EqualError(t, s.SubmitProposal(context.Background(), nil), "no proposal supplied")
+	require.Nil(t, proposalSubmitter.opts)
+
+	opts := &api.SubmitProposalOpts{Proposal: &api.VersionedSignedProposal{}, BuilderURL: "https://builder.example"}
+	require.NoError(t, s.SubmitProposal(context.Background(), opts))
+	require.Equal(t, opts, proposalSubmitter.opts)
+}
+
 func TestSubmitAttestations(t *testing.T) {
 	tests := []struct {
 		name         string

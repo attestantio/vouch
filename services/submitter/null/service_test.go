@@ -17,6 +17,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/attestantio/go-eth2-client/api"
 	"github.com/attestantio/vouch/services/submitter"
 	"github.com/attestantio/vouch/services/submitter/null"
 	"github.com/rs/zerolog"
@@ -51,6 +52,7 @@ func TestSubmit(t *testing.T) {
 	require.NoError(t, err)
 
 	require.EqualError(t, s.SubmitProposal(context.Background(), nil), "no proposal supplied")
+	require.EqualError(t, s.SubmitProposal(context.Background(), &api.SubmitProposalOpts{}), "no proposal supplied")
 	require.EqualError(t, s.SubmitAttestations(context.Background(), nil), "no attestations supplied")
 	require.EqualError(t, s.SubmitBeaconCommitteeSubscriptions(context.Background(), nil), "no subscriptions supplied")
 	require.EqualError(t, s.SubmitAggregateAttestations(context.Background(), nil), "no aggregate attestations supplied")

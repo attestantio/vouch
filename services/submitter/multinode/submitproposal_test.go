@@ -71,6 +71,8 @@ func TestSubmitProposalEmpty(t *testing.T) {
 
 	err = s.SubmitProposal(ctx, nil)
 	require.EqualError(t, err, "no proposal supplied")
+	err = s.SubmitProposal(ctx, &api.SubmitProposalOpts{})
+	require.EqualError(t, err, "no proposal supplied")
 }
 
 func TestSubmitProposal(t *testing.T) {
@@ -286,7 +288,11 @@ func TestSubmitProposalEchoesBuilderURLToEveryNode(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			headers := make(chan []string, 2)
+			type publication struct {
+				node   string
+				header []string
+			}
+			publications := make(chan publication, 4)
 			submitters := make(map[string]eth2client.ProposalSubmitter)
 			for _, name := range []string{"1", "2"} {
 				server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
@@ -298,7 +304,7 @@ func TestSubmitProposalEchoesBuilderURLToEveryNode(t *testing.T) {
 					case "/eth/v1/config/spec":
 						w.WriteHeader(nethttp.StatusNotFound)
 					case "/eth/v2/beacon/blocks":
-						headers <- r.Header.Values("Eth-Builder-Url")
+						publications <- publication{node: name, header: r.Header.Values("Eth-Builder-Url")}
 					default:
 						w.WriteHeader(nethttp.StatusNotFound)
 					}
@@ -345,18 +351,20 @@ func TestSubmitProposalEchoesBuilderURLToEveryNode(t *testing.T) {
 			}))
 
 			// The submitter returns after the first node accepts, so wait for both.
-			expected := []string(nil)
+			header := []string(nil)
 			if test.builderURL != "" {
-				expected = []string{test.builderURL}
+				header = []string{test.builderURL}
 			}
+			received := make(map[string][][]string)
 			for range submitters {
 				select {
-				case received := <-headers:
-					require.Equal(t, expected, received)
+				case publication := <-publications:
+					received[publication.node] = append(received[publication.node], publication.header)
 				case <-time.After(time.Second):
 					require.Fail(t, "proposal not submitted to every node")
 				}
 			}
+			require.Equal(t, map[string][][]string{"1": {header}, "2": {header}}, received)
 		})
 	}
 }
