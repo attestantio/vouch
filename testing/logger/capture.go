@@ -110,10 +110,8 @@ func fieldsMatch(entryValue any, value any) bool {
 		return entryValue == json.Number(strconv.FormatUint(expected.Uint(), 10))
 	}
 	if expected.CanFloat() {
-		number, isNumber := entryValue.(json.Number)
-		if !isNumber {
-			return false
-		}
+		// Anything but a number fails to parse.
+		number, _ := entryValue.(json.Number)
 		actual, err := number.Float64()
 
 		return err == nil && actual == expected.Float()

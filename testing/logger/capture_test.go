@@ -35,8 +35,17 @@ func TestHasLog(t *testing.T) {
 				"active": true,
 				"count":  uint64(2),
 				"name":   "vouch",
+				"ratio":  0.5,
 			},
 			match: true,
+		},
+		{
+			name:   "MismatchedFloat",
+			fields: map[string]any{"ratio": 0.25},
+		},
+		{
+			name:   "FloatAgainstString",
+			fields: map[string]any{"name": 0.5},
 		},
 		{
 			name: "MismatchedField",
@@ -53,6 +62,7 @@ func TestHasLog(t *testing.T) {
 					"active": true,
 					"count":  json.Number("2"),
 					"name":   "vouch",
+					"ratio":  json.Number("0.5"),
 				}},
 			}
 

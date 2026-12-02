@@ -849,6 +849,16 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			result:             "unmatched",
 		},
 		{
+			name:               "IPv6OtherAddressSameZone",
+			builders:           builders,
+			returnedBuilderURL: "http://[fe80::2%25Build0]:8080",
+			echoedBuilderURL:   "http://[fe80::2%25Build0]:8080",
+			selectedLogURL:     "http://[fe80::2%25Build0]:8080",
+			warning:            noMatch,
+			warningLogURL:      "http://[fe80::2%25Build0]:8080",
+			result:             "unmatched",
+		},
+		{
 			name:               "IPv6HostCase",
 			builders:           builders,
 			returnedBuilderURL: "http://[FE80::1%25Build0]:8080/",
