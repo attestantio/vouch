@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/attestantio/go-eth2-client/api"
@@ -400,11 +401,12 @@ func (s *recordingBuilderPreferencesSubmitter) SubmitBuilderPreferences(_ contex
 	return outcomes
 }
 
-// slotChainTime reports a settable current slot.
+// slotChainTime reports a settable current slot and slot start.
 type slotChainTime struct {
 	chaintime.Service
-	mu   sync.Mutex
-	slot phase0.Slot
+	mu    sync.Mutex
+	slot  phase0.Slot
+	start time.Time
 }
 
 func (c *slotChainTime) CurrentSlot() phase0.Slot {
@@ -420,7 +422,20 @@ func (c *slotChainTime) set(slot phase0.Slot) {
 	c.slot = slot
 }
 
-func (*slotChainTime) StartOfSlot(phase0.Slot) time.Time {
+// setStart sets the start of every slot; zero restores the default of a minute from now.
+func (c *slotChainTime) setStart(start time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.start = start
+}
+
+func (c *slotChainTime) StartOfSlot(phase0.Slot) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.start.IsZero() {
+		return c.start
+	}
+
 	return time.Now().Add(time.Minute)
 }
 
@@ -551,4 +566,104 @@ func TestPublishBuilderPreferencesEmptyListLeavesTheSlotAttempt(t *testing.T) {
 	service.PublishBuilderPreferences(context.Background(), account, builderPreferencesProposalSlot, builders)
 
 	require.Len(t, preferencesSubmitter.calls, 1)
+}
+
+// failingBuilderPreferencesSubmitter returns the configured outcomes.  It first ends the
+// publication context with cancel, if set, and, if waitForCutoff is set, waits for that context to
+// end and records its deadline.  It records the error of the context it waited on.
+type failingBuilderPreferencesSubmitter struct {
+	outcomes      map[string]error
+	cancel        func()
+	waitForCutoff bool
+	// detached waits on a copy of the deadline without the cancellation, as the immediate submitter does.
+	detached bool
+	deadline time.Time
+	ctxErr   error
+}
+
+func (s *failingBuilderPreferencesSubmitter) SubmitBuilderPreferences(ctx context.Context, _ []*gloas.BuilderPreferencesEntry) map[string]error {
+	if s.cancel != nil {
+		s.cancel()
+	}
+	waitCtx := ctx
+	if s.waitForCutoff {
+		s.deadline, _ = ctx.Deadline()
+		if s.detached {
+			var cancel context.CancelFunc
+			waitCtx, cancel = context.WithDeadline(context.WithoutCancel(ctx), s.deadline)
+			defer cancel()
+		}
+		<-waitCtx.Done()
+	}
+	s.ctxErr = waitCtx.Err()
+
+	return s.outcomes
+}
+
+func TestPublishBuilderPreferencesLogsACutoffAtDebug(t *testing.T) {
+	rejected := errors.New("rejected")
+	tests := []struct {
+		name       string
+		slotSoon   bool
+		detached   bool
+		shutdown   bool
+		outcomes   map[string]error
+		wantCtxErr error
+		level      string
+	}{
+		// The publication stopped at the proposal slot, which says nothing about the builder.
+		{name: "ProposalSlotReached", slotSoon: true, outcomes: map[string]error{"timing-out": context.DeadlineExceeded, "rejecting": rejected}, wantCtxErr: context.DeadlineExceeded, level: "debug"},
+		// The immediate submitter's copy of the deadline can fire before the publication context reports it.
+		{name: "ProposalSlotReachedByDetachedCall", slotSoon: true, detached: true, outcomes: map[string]error{"timing-out": context.DeadlineExceeded}, wantCtxErr: context.DeadlineExceeded, level: "debug"},
+		{name: "ProposalSlotReachedAfterRejection", slotSoon: true, outcomes: map[string]error{"rejecting": rejected}, wantCtxErr: context.DeadlineExceeded, level: "debug"},
+		{name: "Shutdown", shutdown: true, outcomes: map[string]error{"cancelled": context.Canceled}, wantCtxErr: context.Canceled, level: "debug"},
+		// A node's own timeout, as the multinode submitter applies, is a node problem.
+		{name: "NodeTimedOut", outcomes: map[string]error{"timing-out": context.DeadlineExceeded}, level: "warn"},
+	}
+	account := builderPreferencesAccount(t)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				capture := logger.NewLogCapture()
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				preferencesSubmitter := &failingBuilderPreferencesSubmitter{outcomes: test.outcomes, waitForCutoff: test.slotSoon || test.shutdown, detached: test.detached}
+				if test.shutdown {
+					preferencesSubmitter.cancel = cancel
+				}
+				service, provider, clock := newBuilderPreferencesService(testBuilders(1), &countingBuilderRequestAuthSigner{}, nil)
+				service.builderPreferencesSubmitter = preferencesSubmitter
+				slotStart := time.Now().Add(time.Second)
+				if test.slotSoon {
+					clock.setStart(slotStart)
+				}
+
+				service.PublishBuilderPreferences(ctx, account, builderPreferencesProposalSlot, provider.config.EPBSBuilderConfig.Builders)
+
+				if test.wantCtxErr == nil {
+					require.NoError(t, preferencesSubmitter.ctxErr)
+				} else {
+					require.ErrorIs(t, preferencesSubmitter.ctxErr, test.wantCtxErr)
+				}
+				if test.slotSoon {
+					require.Equal(t, slotStart, preferencesSubmitter.deadline)
+				}
+				require.True(t, capture.HasLog(map[string]any{"level": test.level, "builder": "builder0.example"}))
+				require.Len(t, capture.Entries(), 1)
+				if test.level == "warn" {
+					return
+				}
+
+				// A cutoff uses up no warning: the next attempt that fails still warns.
+				preferencesSubmitter.cancel = nil
+				preferencesSubmitter.waitForCutoff = false
+				preferencesSubmitter.detached = false
+				preferencesSubmitter.outcomes = map[string]error{"rejecting": rejected}
+				clock.set(clock.CurrentSlot() + 1)
+				clock.setStart(time.Time{})
+				service.PublishBuilderPreferences(context.Background(), account, builderPreferencesProposalSlot, provider.config.EPBSBuilderConfig.Builders)
+				require.True(t, capture.HasLog(map[string]any{"level": "warn", "builder": "builder0.example"}))
+			})
+		})
+	}
 }

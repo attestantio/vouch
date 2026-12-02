@@ -16,6 +16,7 @@ package standard
 import (
 	"context"
 	"net/url"
+	"time"
 
 	"github.com/attestantio/go-eth2-client/api"
 	"github.com/attestantio/go-eth2-client/spec/gloas"
@@ -83,6 +84,8 @@ func (s *Service) PublishBuilderPreferences(ctx context.Context,
 	log := s.log.With().Uint64("proposal_slot", uint64(slot)).Logger()
 	ctx, cancel := context.WithDeadline(ctx, s.chainTime.StartOfSlot(slot))
 	defer cancel()
+	// The caller's deadline can be earlier.
+	deadline, _ := ctx.Deadline()
 	if err := s.builderPreferencesPublications.Acquire(ctx, 1); err != nil {
 		log.Debug().Err(err).Msg("Builder preferences publication did not start before the proposal slot")
 		return
@@ -104,7 +107,8 @@ func (s *Service) PublishBuilderPreferences(ctx context.Context,
 		return
 	}
 	outcomes := s.builderPreferencesSubmitter.SubmitBuilderPreferences(ctx, entries)
-	s.recordBuilderPreferences(entries, outcomes)
+	// A submitter can see the deadline pass before ctx reports it.
+	s.recordBuilderPreferences(entries, outcomes, ctx.Err() != nil || !time.Now().Before(deadline))
 }
 
 // claimBuilderPreferencesAttempt prunes passed slots, and reports whether the proposal slot is
@@ -171,8 +175,9 @@ func (s *Service) unreachedBuilderPreferences(slot phase0.Slot,
 }
 
 // recordBuilderPreferences records which submitted entries reached their builder, and warns once
-// for each entry that did not.  Node errors can echo builder URLs, so only hosts are logged.
-func (s *Service) recordBuilderPreferences(entries []*gloas.BuilderPreferencesEntry, outcomes map[string]error) {
+// for each entry that did not, unless the publication was cut off.  Node errors can echo builder
+// URLs, so only hosts are logged.
+func (s *Service) recordBuilderPreferences(entries []*gloas.BuilderPreferencesEntry, outcomes map[string]error, cutOff bool) {
 	keys := make([]builderPreferenceKey, len(entries))
 	for i, entry := range entries {
 		keys[i] = builderPreferenceKey{
@@ -197,7 +202,7 @@ func (s *Service) recordBuilderPreferences(entries []*gloas.BuilderPreferencesEn
 			}
 		}
 		reached[i] = preference.reached
-		warn[i] = !preference.reached && !preference.warned
+		warn[i] = !preference.reached && !preference.warned && !cutOff
 		preference.warned = preference.warned || warn[i]
 	}
 	s.builderPreferencesMu.Unlock()
