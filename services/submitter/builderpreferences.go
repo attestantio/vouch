@@ -19,8 +19,11 @@ import (
 	"github.com/attestantio/go-eth2-client/spec/gloas"
 )
 
-// BuilderPreferencesSubmitter provides one result for submitting builder preferences to each configured provider.
+// BuilderPreferencesSubmitter submits builder preferences through the configured providers.
 type BuilderPreferencesSubmitter interface {
-	// SubmitBuilderPreferences returns an entry for each provider; nil indicates acceptance.
+	// SubmitBuilderPreferences returns an outcome for each provider it has a result for; nil
+	// indicates acceptance.  It can return before every provider answers, once one accepts every
+	// entry or ctx ends.  Calls still running when it returns keep reading entries, so callers must
+	// not modify them.
 	SubmitBuilderPreferences(ctx context.Context, entries []*gloas.BuilderPreferencesEntry) map[string]error
 }
