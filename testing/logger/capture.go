@@ -14,8 +14,12 @@
 package logger
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"reflect"
+	"strconv"
 	"sync"
 	"testing"
 
@@ -32,9 +36,14 @@ type LogCapture struct {
 // Write captures an individual log message.
 func (c *LogCapture) Write(p []byte) (int, error) {
 	entry := make(map[string]any)
-	err := json.Unmarshal(p, &entry)
-	if err != nil {
-		return -1, err
+	// Keep numbers as written, so large integers compare exactly.
+	decoder := json.NewDecoder(bytes.NewReader(p))
+	decoder.UseNumber()
+	if err := decoder.Decode(&entry); err != nil {
+		return 0, err
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return 0, errors.New("trailing data after log entry")
 	}
 	c.mu.Lock()
 	c.entries = append(c.entries, entry)
@@ -99,13 +108,17 @@ func (*LogCapture) hasField(entry map[string]any, key string, value any) bool {
 func fieldsMatch(entryValue any, value any) bool {
 	expected := reflect.ValueOf(value)
 	if expected.CanInt() {
-		return int64(entryValue.(float64)) == expected.Int()
+		return entryValue == json.Number(strconv.FormatInt(expected.Int(), 10))
 	}
 	if expected.CanUint() {
-		return uint64(entryValue.(float64)) == expected.Uint()
+		return entryValue == json.Number(strconv.FormatUint(expected.Uint(), 10))
 	}
 	if expected.CanFloat() {
-		return entryValue.(float64) == expected.Float()
+		// Anything but a number fails to parse.
+		number, _ := entryValue.(json.Number)
+		actual, err := number.Float64()
+
+		return err == nil && actual == expected.Float()
 	}
 
 	switch value.(type) {

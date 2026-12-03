@@ -16,7 +16,9 @@ package standard_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -643,6 +645,504 @@ func TestProposeGloasBuilderSelectionObservability(t *testing.T) {
 	}))
 }
 
+func TestProposeGloasBuilderURLEcho(t *testing.T) {
+	ctx := context.Background()
+	monitor, err := prometheusmetrics.New(ctx,
+		prometheusmetrics.WithLogLevel(zerolog.Disabled),
+		prometheusmetrics.WithAddress("localhost:0"),
+	)
+	require.NoError(t, err)
+	const builderURL = "https://builder.example/gloas"
+	const secretBuilderURL = "https://user:secret@secret.example/gloas?key=secret#secret"
+	const noMatch = "Beacon node returned a builder URL that matches no requested builder; echoing it as returned"
+	const ambiguous = "Beacon node returned a builder URL that matches more than one requested builder; echoing it as returned"
+	const invalid = "Beacon node returned an invalid builder URL; not echoing it"
+	const invalidRequested = "Beacon node returned a requested builder URL that is invalid; not echoing it"
+	const missing = "Builder-backed proposal has no builder URL to echo; the proposal strategy did not pass it on"
+	maxLengthBuilderURL := "https://builder.example/" + strings.Repeat("a", 2048-len("https://builder.example/"))
+	// An invalid URL whose logged form, its scheme and host, is exactly the 256-byte log cap.
+	logCapInvalidBuilderURL := "ftp://" + strings.Repeat("a", 256-len("ftp://")) + "/gloas"
+	builders := []*beaconblockproposer.EPBSBuilder{
+		{URL: "https://other.example"},
+		{URL: builderURL},
+		{URL: secretBuilderURL},
+		{URL: "https://lighthouse.example"},
+		{URL: "https://Mixed.Example/Gloas"},
+		{URL: "https://port.example:443/gloas"},
+		{URL: "http://plain.example:8080"},
+		{URL: "http://port80.example:80"},
+		{URL: "https://dup.example"},
+		{URL: "https://DUP.example:443/"},
+		{URL: "https://escaped.example/team%2Fa"},
+		{URL: "http://[fe80::1%25Build0]:8080"},
+		{URL: "http://node%25tag.Example:8080"},
+		{URL: "http://[fe80::3]:80"},
+		{URL: "https://token.example/secret-token"},
+	}
+
+	tests := []struct {
+		name               string
+		executionPayload   bool
+		builders           []*beaconblockproposer.EPBSBuilder
+		source             string
+		returnedBuilderURL string
+		echoedBuilderURL   string
+		selectedLogURL     string
+		warning            string
+		warningLogURL      string
+		result             string
+	}{
+		{
+			name:               "ConfiguredBuilderWon",
+			builders:           builders,
+			returnedBuilderURL: builderURL,
+			echoedBuilderURL:   builderURL,
+			selectedLogURL:     "https://builder.example",
+			result:             "exact",
+		},
+		{
+			name:               "ConfiguredBuilderWithSecretsWon",
+			builders:           builders,
+			returnedBuilderURL: secretBuilderURL,
+			echoedBuilderURL:   secretBuilderURL,
+			selectedLogURL:     "https://secret.example",
+			result:             "exact",
+		},
+		{
+			// Lighthouse returns the URL normalised, with an empty path as a slash.  Lodestar
+			// forwards only to the exact URL it requested bids from, so the configured bytes go out.
+			name:               "LighthouseTrailingSlash",
+			builders:           builders,
+			returnedBuilderURL: "https://lighthouse.example/",
+			echoedBuilderURL:   "https://lighthouse.example",
+			selectedLogURL:     "https://lighthouse.example",
+			result:             "normalized",
+		},
+		{
+			name:               "SchemeAndHostCase",
+			builders:           builders,
+			returnedBuilderURL: "HTTPS://mixed.example/Gloas",
+			echoedBuilderURL:   "https://Mixed.Example/Gloas",
+			selectedLogURL:     "https://Mixed.Example",
+			result:             "normalized",
+		},
+		{
+			name:               "ExplicitDefaultPort",
+			builders:           builders,
+			returnedBuilderURL: "https://port.example/gloas",
+			echoedBuilderURL:   "https://port.example:443/gloas",
+			selectedLogURL:     "https://port.example:443",
+			result:             "normalized",
+		},
+		{
+			name:               "ExplicitHTTPDefaultPort",
+			builders:           builders,
+			returnedBuilderURL: "http://port80.example/",
+			echoedBuilderURL:   "http://port80.example:80",
+			selectedLogURL:     "http://port80.example:80",
+			result:             "normalized",
+		},
+		{
+			name:               "PathCaseDiffers",
+			builders:           builders,
+			returnedBuilderURL: "https://mixed.example/gloas",
+			echoedBuilderURL:   "https://mixed.example/gloas",
+			selectedLogURL:     "https://mixed.example",
+			warning:            noMatch,
+			warningLogURL:      "https://mixed.example",
+			result:             "unmatched",
+		},
+		{
+			name:               "NonDefaultPortKept",
+			builders:           builders,
+			returnedBuilderURL: "http://plain.example/",
+			echoedBuilderURL:   "http://plain.example/",
+			selectedLogURL:     "http://plain.example",
+			warning:            noMatch,
+			warningLogURL:      "http://plain.example",
+			result:             "unmatched",
+		},
+		{
+			name:               "AmbiguousNormalizedMatch",
+			builders:           builders,
+			returnedBuilderURL: "https://dup.example/",
+			echoedBuilderURL:   "https://dup.example/",
+			selectedLogURL:     "https://dup.example",
+			warning:            ambiguous,
+			warningLogURL:      "https://dup.example",
+			result:             "ambiguous",
+		},
+		{
+			name:               "ExactMatchBeatsNormalizedAmbiguity",
+			builders:           builders,
+			returnedBuilderURL: "https://dup.example",
+			echoedBuilderURL:   "https://dup.example",
+			selectedLogURL:     "https://dup.example",
+			result:             "exact",
+		},
+		{
+			name:               "UnconfiguredBuilderURL",
+			builders:           builders,
+			returnedBuilderURL: "https://unknown.example",
+			echoedBuilderURL:   "https://unknown.example",
+			selectedLogURL:     "https://unknown.example",
+			warning:            noMatch,
+			warningLogURL:      "https://unknown.example",
+			result:             "unmatched",
+		},
+		{
+			name:               "UnconfiguredBuilderURLWithSecrets",
+			builders:           builders,
+			returnedBuilderURL: "https://user:secret@unknown.example?key=secret",
+			echoedBuilderURL:   "https://user:secret@unknown.example?key=secret",
+			selectedLogURL:     "https://unknown.example",
+			warning:            noMatch,
+			warningLogURL:      "https://unknown.example",
+			result:             "unmatched",
+		},
+		{
+			// Some builders carry a token in the path, so logs drop it.
+			name:               "TokenInPath",
+			builders:           builders,
+			returnedBuilderURL: "https://builder.example/secret-token",
+			echoedBuilderURL:   "https://builder.example/secret-token",
+			selectedLogURL:     "https://builder.example",
+			warning:            noMatch,
+			warningLogURL:      "https://builder.example",
+			result:             "unmatched",
+		},
+		{
+			name:               "NearMissBuilderURL",
+			builders:           builders,
+			returnedBuilderURL: builderURL + "/",
+			echoedBuilderURL:   builderURL + "/",
+			selectedLogURL:     "https://builder.example",
+			warning:            noMatch,
+			warningLogURL:      "https://builder.example",
+			result:             "unmatched",
+		},
+		{
+			name:               "NoBuildersConfigured",
+			returnedBuilderURL: builderURL,
+			echoedBuilderURL:   builderURL,
+			selectedLogURL:     "https://builder.example",
+			warning:            noMatch,
+			warningLogURL:      "https://builder.example",
+			result:             "unmatched",
+		},
+		{
+			// The config check accepts the first URL, but url.Parse rejects its fragment, so
+			// matching must skip it and go on to the next.
+			name: "UnparseableConfiguredURL",
+			builders: []*beaconblockproposer.EPBSBuilder{
+				{URL: "https://unparseable.example/?q=1#%ZZ"},
+				{URL: "https://unparseable.example"},
+			},
+			returnedBuilderURL: "https://unparseable.example/",
+			echoedBuilderURL:   "https://unparseable.example",
+			selectedLogURL:     "https://unparseable.example",
+			result:             "normalized",
+		},
+		{
+			// Only an IPv6 literal has a zone; elsewhere % is part of the host.
+			name:               "PercentInHostname",
+			builders:           builders,
+			returnedBuilderURL: "http://node%25tag.example:8080",
+			echoedBuilderURL:   "http://node%25tag.Example:8080",
+			selectedLogURL:     "http://node%25tag.Example:8080",
+			result:             "normalized",
+		},
+		{
+			// The escaped path is not the same as /team/a.
+			name:               "EscapedPathUnmatched",
+			builders:           builders,
+			returnedBuilderURL: "https://escaped.example/team/a",
+			echoedBuilderURL:   "https://escaped.example/team/a",
+			selectedLogURL:     "https://escaped.example",
+			warning:            noMatch,
+			warningLogURL:      "https://escaped.example",
+			result:             "unmatched",
+		},
+		{
+			name:               "EscapedPathExact",
+			builders:           builders,
+			returnedBuilderURL: "https://escaped.example/team%2Fa",
+			echoedBuilderURL:   "https://escaped.example/team%2Fa",
+			selectedLogURL:     "https://escaped.example",
+			result:             "exact",
+		},
+		{
+			// An IPv6 zone names a network interface, and its case can matter.
+			name:               "IPv6ZoneCase",
+			builders:           builders,
+			returnedBuilderURL: "http://[fe80::1%25build0]:8080",
+			echoedBuilderURL:   "http://[fe80::1%25build0]:8080",
+			selectedLogURL:     "http://[fe80::1%25build0]:8080",
+			warning:            noMatch,
+			warningLogURL:      "http://[fe80::1%25build0]:8080",
+			result:             "unmatched",
+		},
+		{
+			name:               "IPv6OtherAddressSameZone",
+			builders:           builders,
+			returnedBuilderURL: "http://[fe80::2%25Build0]:8080",
+			echoedBuilderURL:   "http://[fe80::2%25Build0]:8080",
+			selectedLogURL:     "http://[fe80::2%25Build0]:8080",
+			warning:            noMatch,
+			warningLogURL:      "http://[fe80::2%25Build0]:8080",
+			result:             "unmatched",
+		},
+		{
+			name:               "IPv6NoZone",
+			builders:           builders,
+			returnedBuilderURL: "http://[FE80::3]/",
+			echoedBuilderURL:   "http://[fe80::3]:80",
+			selectedLogURL:     "http://[fe80::3]:80",
+			result:             "normalized",
+		},
+		{
+			name:               "IPv6HostCase",
+			builders:           builders,
+			returnedBuilderURL: "http://[FE80::1%25Build0]:8080/",
+			echoedBuilderURL:   "http://[fe80::1%25Build0]:8080",
+			selectedLogURL:     "http://[fe80::1%25Build0]:8080",
+			result:             "normalized",
+		},
+		{
+			name:               "NotHTTP",
+			builders:           builders,
+			returnedBuilderURL: "ftp://builder.example/gloas",
+			warning:            invalid,
+			warningLogURL:      "ftp://builder.example",
+			result:             "invalid",
+		},
+		{
+			name:               "NotHTTPWithCredentials",
+			builders:           builders,
+			returnedBuilderURL: "ftp://user:secret@secret.example/gloas?key=secret",
+			warning:            invalid,
+			warningLogURL:      "ftp://secret.example",
+			result:             "invalid",
+		},
+		{
+			// With no host, url.Parse reads the userinfo as part of the path.
+			name:               "NoHostWithCredentials",
+			builders:           builders,
+			returnedBuilderURL: "https:///user:secret@builder.example/gloas",
+			warning:            invalid,
+			warningLogURL:      "<invalid>",
+			result:             "invalid",
+		},
+		{
+			name:               "Relative",
+			builders:           builders,
+			returnedBuilderURL: "/gloas",
+			warning:            invalid,
+			warningLogURL:      "<invalid>",
+			result:             "invalid",
+		},
+		{
+			name:               "NoHostname",
+			builders:           builders,
+			returnedBuilderURL: "http://:8080",
+			warning:            invalid,
+			warningLogURL:      "http://:8080",
+			result:             "invalid",
+		},
+		{
+			// A control character would make every node's publication fail.
+			name:               "ControlCharacter",
+			builders:           builders,
+			returnedBuilderURL: "https://builder.example/\r\nX-Injected: 1",
+			warning:            invalid,
+			warningLogURL:      "<invalid>",
+			result:             "invalid",
+		},
+		{
+			name:               "NotASCII",
+			builders:           builders,
+			returnedBuilderURL: "https://b\u00fccher.example",
+			warning:            invalid,
+			warningLogURL:      "https://b%C3%BCcher.example",
+			result:             "invalid",
+		},
+		{
+			name:               "Space",
+			builders:           builders,
+			returnedBuilderURL: "https://builder.example/a b",
+			warning:            invalid,
+			warningLogURL:      "https://builder.example",
+			result:             "invalid",
+		},
+		{
+			// The config check accepts a space, but an exact match must still pass the echo check.
+			name:               "SpaceConfiguredExact",
+			builders:           []*beaconblockproposer.EPBSBuilder{{URL: "https://builder.example/a b"}},
+			returnedBuilderURL: "https://builder.example/a b",
+			warning:            invalidRequested,
+			warningLogURL:      "https://builder.example",
+			result:             "invalid",
+		},
+		{
+			// Lighthouse re-serialises a configured space as %20, but the requested bytes are
+			// what a normalised match echoes, so they must pass the echo check too.
+			name:               "SpaceConfiguredNormalized",
+			builders:           []*beaconblockproposer.EPBSBuilder{{URL: "https://builder.example/a b"}},
+			returnedBuilderURL: "https://builder.example/a%20b",
+			echoedBuilderURL:   "https://builder.example/a%20b",
+			selectedLogURL:     "https://builder.example",
+			warning:            noMatch,
+			warningLogURL:      "https://builder.example",
+			result:             "unmatched",
+		},
+		{
+			name:               "Delete",
+			builders:           builders,
+			returnedBuilderURL: "https://builder.example/\x7f",
+			warning:            invalid,
+			warningLogURL:      "<invalid>",
+			result:             "invalid",
+		},
+		{
+			name:               "Unparseable",
+			builders:           builders,
+			returnedBuilderURL: "https://builder.example/%zz",
+			warning:            invalid,
+			warningLogURL:      "<invalid>",
+			result:             "invalid",
+		},
+		{
+			name:               "PrintableASCIIBounds",
+			builders:           builders,
+			returnedBuilderURL: "https://builder.example/!~",
+			echoedBuilderURL:   "https://builder.example/!~",
+			selectedLogURL:     "https://builder.example",
+			warning:            noMatch,
+			warningLogURL:      "https://builder.example",
+			result:             "unmatched",
+		},
+		{
+			name:               "MaxLength",
+			builders:           builders,
+			returnedBuilderURL: maxLengthBuilderURL,
+			echoedBuilderURL:   maxLengthBuilderURL,
+			selectedLogURL:     "https://builder.example",
+			warning:            noMatch,
+			warningLogURL:      "https://builder.example",
+			result:             "unmatched",
+		},
+		{
+			name:               "InvalidAtLogCap",
+			builders:           builders,
+			returnedBuilderURL: logCapInvalidBuilderURL,
+			warning:            invalid,
+			warningLogURL:      logCapInvalidBuilderURL[:256],
+			result:             "invalid",
+		},
+		{
+			// Logged URLs are percent-escaped, so the cut cannot split a UTF-8 sequence.
+			name:               "NotASCIIOverLogCap",
+			builders:           builders,
+			returnedBuilderURL: "https://" + strings.Repeat("\u00e9", 200) + ".example",
+			warning:            invalid,
+			warningLogURL:      ("https://" + strings.Repeat("%C3%A9", 200))[:256],
+			result:             "invalid",
+		},
+		{
+			name:               "OverMaxLength",
+			builders:           builders,
+			returnedBuilderURL: maxLengthBuilderURL + "a",
+			warning:            invalid,
+			warningLogURL:      "https://builder.example",
+			result:             "invalid",
+		},
+		{
+			name:     "P2PBuilderWon",
+			builders: builders,
+		},
+		{
+			// The strategy named the source from the header but did not pass the URL on.
+			name:     "MissingWithBuilderAPISource",
+			builders: builders,
+			source:   beaconblockproposer.SourceBuilderAPI,
+			warning:  missing,
+			result:   "missing",
+		},
+		{
+			// The strategy passed on no source, so a builder API win cannot be ruled out.
+			name:     "MissingWithUnknownSource",
+			builders: builders,
+			source:   beaconblockproposer.SourceUnknown,
+			warning:  missing,
+			result:   "missing",
+		},
+		{
+			name:               "SelfBuilt",
+			executionPayload:   true,
+			builders:           builders,
+			returnedBuilderURL: builderURL,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			expectedCounts := builderURLEchoCounts(t)
+			if test.result != "" {
+				expectedCounts[test.result]++
+			}
+			capture := logger.NewLogCapture()
+			service, duty, _, _, _, proposalSubmitter := newGloasProposerForSelection(ctx, t, test.executionPayload, monitor, test.builders, func(response *consensusapi.Response[*consensusapi.VersionedEPBSProposal]) {
+				response.Metadata[beaconblockproposer.MetadataBuilderURL] = test.returnedBuilderURL
+				switch {
+				case test.source != "":
+					response.Metadata[beaconblockproposer.MetadataSource] = test.source
+				case test.returnedBuilderURL != "" && !test.executionPayload:
+					response.Metadata[beaconblockproposer.MetadataSource] = beaconblockproposer.SourceBuilderAPI
+				}
+			})
+
+			require.NoError(t, service.Propose(ctx, duty))
+			require.Equal(t, 1, proposalSubmitter.calls)
+			require.Equal(t, test.echoedBuilderURL, proposalSubmitter.builderURL)
+			builderIndex := uint64(7)
+			if test.executionPayload {
+				builderIndex = uint64(gloas.BuilderIndexSelfBuild)
+			}
+			require.True(t, capture.HasLog(map[string]any{
+				"message":       "Selected Gloas proposal",
+				"builder_url":   test.selectedLogURL,
+				"builder_index": builderIndex,
+			}), "%v", capture.Entries())
+			for _, message := range []string{noMatch, ambiguous, invalid, invalidRequested, missing} {
+				fields := map[string]any{
+					"message":       message,
+					"level":         "warn",
+					"builder_index": builderIndex,
+				}
+				if test.warningLogURL != "" {
+					fields["builder_url"] = test.warningLogURL
+				}
+				require.Equal(t, message == test.warning, capture.HasLog(fields), "%s: %v", message, capture.Entries())
+			}
+			if test.warning == noMatch || test.warning == ambiguous {
+				for _, entry := range capture.Entries() {
+					if entry["message"] == test.warning {
+						require.Len(t, entry["requested_builder_urls"], len(test.builders))
+					}
+				}
+			}
+			require.Equal(t, expectedCounts, builderURLEchoCounts(t))
+			for _, entry := range capture.Entries() {
+				require.NotContains(t, fmt.Sprint(entry), "secret@")
+				require.NotContains(t, fmt.Sprint(entry), "key=secret")
+				require.NotContains(t, fmt.Sprint(entry), "#secret")
+				require.NotContains(t, fmt.Sprint(entry), "secret-token")
+				require.NotContains(t, fmt.Sprint(entry), "X-Injected")
+			}
+		})
+	}
+}
+
 func TestProposeGloasKeepsStrategyProviderName(t *testing.T) {
 	ctx := context.Background()
 	capture := logger.NewLogCapture()
@@ -674,12 +1174,12 @@ func TestProposeGloasSelectionReportsStrategyAndUnknownValue(t *testing.T) {
 		{
 			name:     "FirstBuilderAPI",
 			strategy: "first",
-			source:   "builder_api",
+			source:   beaconblockproposer.SourceBuilderAPI,
 		},
 		{
 			name:     "SimpleP2PBuilder",
 			strategy: "simple",
-			source:   "p2p_builder",
+			source:   beaconblockproposer.SourceP2PBuilder,
 		},
 	}
 
@@ -687,7 +1187,7 @@ func TestProposeGloasSelectionReportsStrategyAndUnknownValue(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			capture := logger.NewLogCapture()
 			before := gloasSelectionCount(t, test.strategy, "value_maximizing", test.source)
-			service, duty, _, _, _, _ := newGloasProposerForSelection(ctx, t, false, monitor, func(response *consensusapi.Response[*consensusapi.VersionedEPBSProposal]) {
+			service, duty, _, _, _, _ := newGloasProposerForSelection(ctx, t, false, monitor, nil, func(response *consensusapi.Response[*consensusapi.VersionedEPBSProposal]) {
 				response.Data.ExecutionValue = nil
 				response.Metadata[beaconblockproposer.MetadataStrategy] = test.strategy
 				response.Metadata[beaconblockproposer.MetadataSource] = test.source
@@ -702,6 +1202,50 @@ func TestProposeGloasSelectionReportsStrategyAndUnknownValue(t *testing.T) {
 				"value_known":      false,
 				"execution_value":  "unknown",
 				"publication_path": "block_only",
+			}), "%v", capture.Entries())
+		})
+	}
+}
+
+func TestProposeGloasSelectionRecoversOnlySelfBuildSource(t *testing.T) {
+	ctx := context.Background()
+	monitor, err := prometheusmetrics.New(ctx,
+		prometheusmetrics.WithLogLevel(zerolog.Disabled),
+		prometheusmetrics.WithAddress("localhost:0"),
+	)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name             string
+		executionPayload bool
+		source           string
+	}{
+		{
+			name:             "SelfBuilt",
+			executionPayload: true,
+			source:           "self_build",
+		},
+		{
+			// The proposer does not guess a builder-backed source from vouch.builder_url.
+			name:   "BuilderBacked",
+			source: "unknown",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			capture := logger.NewLogCapture()
+			before := gloasSelectionCount(t, "best", "value_maximizing", test.source)
+			service, duty, _, _, _, _ := newGloasProposerForSelection(ctx, t, test.executionPayload, monitor, nil, func(response *consensusapi.Response[*consensusapi.VersionedEPBSProposal]) {
+				delete(response.Metadata, beaconblockproposer.MetadataSource)
+				response.Metadata[beaconblockproposer.MetadataBuilderURL] = "https://builder.example"
+			})
+
+			require.NoError(t, service.Propose(ctx, duty))
+			require.Equal(t, before+1, gloasSelectionCount(t, "best", "value_maximizing", test.source))
+			require.True(t, capture.HasLog(map[string]any{
+				"message": "Selected Gloas proposal",
+				"source":  test.source,
 			}), "%v", capture.Entries())
 		})
 	}
@@ -889,6 +1433,14 @@ func TestProposeGloasProposalSourceSubmissionFailure(t *testing.T) {
 	require.Nil(t, envelopeSubmitter.opts)
 }
 
+func TestProposeGloasBuilderBackedSubmissionFailure(t *testing.T) {
+	ctx := context.Background()
+	service, duty, _, _, _, proposalSubmitter := newGloasProposerForProposalSource(ctx, t, false, nullmetrics.New())
+	proposalSubmitter.err = errors.New("submit failed")
+
+	require.EqualError(t, service.Propose(ctx, duty), "failed to propose block: failed to submit proposal: submit failed")
+}
+
 func executionPayloadBid(t *testing.T, proposal *consensusapi.VersionedEPBSProposal) *gloas.ExecutionPayloadBid {
 	t.Helper()
 
@@ -932,7 +1484,7 @@ func newGloasProposerForProposalSource(
 ) {
 	t.Helper()
 
-	return newGloasProposerForSelection(ctx, t, executionPayloadIncluded, monitor, nil)
+	return newGloasProposerForSelection(ctx, t, executionPayloadIncluded, monitor, nil, nil)
 }
 
 // newGloasProposerForSelection lets mutate change the strategy's response before the proposer sees it.
@@ -941,6 +1493,7 @@ func newGloasProposerForSelection(
 	t *testing.T,
 	executionPayloadIncluded bool,
 	monitor metrics.Service,
+	builders []*beaconblockproposer.EPBSBuilder,
 	mutate func(*consensusapi.Response[*consensusapi.VersionedEPBSProposal]),
 ) (*standard.Service,
 	*beaconblockproposer.Duty,
@@ -973,7 +1526,7 @@ func newGloasProposerForSelection(
 		response.Metadata = map[string]any{
 			beaconblockproposer.MetadataStrategy: "best",
 			beaconblockproposer.MetadataProvider: "stable-provider",
-			beaconblockproposer.MetadataSource:   map[bool]string{true: "self_build", false: "p2p_builder"}[executionPayloadIncluded],
+			beaconblockproposer.MetadataSource:   map[bool]string{true: beaconblockproposer.SourceSelfBuild, false: beaconblockproposer.SourceP2PBuilder}[executionPayloadIncluded],
 		}
 		if mutate != nil {
 			mutate(response)
@@ -995,6 +1548,7 @@ func newGloasProposerForSelection(
 			EPBSBuilderConfig: &beaconblockproposer.EPBSBuilderConfig{
 				MinBid:             11,
 				BuilderBoostFactor: 100,
+				Builders:           builders,
 			},
 		}}),
 		standard.WithChainTime(&forkChainTime{gloasForkEpoch: 0}),
@@ -1014,6 +1568,25 @@ func newGloasProposerForSelection(
 	duty.SetRandaoReveal(phase0.BLSSignature{0x02})
 
 	return service, duty, blockSigner, envelopeSigner, envelopeSubmitter, proposalSubmitter
+}
+
+// builderURLEchoCounts returns the builder URL echo counter by result.
+func builderURLEchoCounts(t *testing.T) map[string]float64 {
+	t.Helper()
+
+	counts := make(map[string]float64)
+	metricFamilies, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	for _, metricFamily := range metricFamilies {
+		if metricFamily.GetName() != "vouch_beaconblockproposal_process_builder_url_echoes_total" {
+			continue
+		}
+		for _, metric := range metricFamily.GetMetric() {
+			counts[metric.GetLabel()[0].GetValue()] = metric.GetCounter().GetValue()
+		}
+	}
+
+	return counts
 }
 
 func gloasSelectionCount(t *testing.T, strategy string, requestedPreference string, source string) float64 {
@@ -1533,17 +2106,20 @@ func TestProposePreGloas(t *testing.T) {
 	require.NoError(t, service.Propose(ctx, duty))
 	require.NotNil(t, proposalSubmitter.proposal)
 	require.Nil(t, proposalSubmitter.proposal.Gloas)
+	require.Empty(t, proposalSubmitter.builderURL)
 }
 
 type capturingProposalSubmitter struct {
-	proposal *consensusapi.VersionedSignedProposal
-	calls    int
-	err      error
+	proposal   *consensusapi.VersionedSignedProposal
+	builderURL string
+	calls      int
+	err        error
 }
 
-func (s *capturingProposalSubmitter) SubmitProposal(_ context.Context, proposal *consensusapi.VersionedSignedProposal) error {
+func (s *capturingProposalSubmitter) SubmitProposal(_ context.Context, opts *consensusapi.SubmitProposalOpts) error {
 	s.calls++
-	s.proposal = proposal
+	s.proposal = opts.Proposal
+	s.builderURL = opts.BuilderURL
 
 	return s.err
 }
