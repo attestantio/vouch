@@ -132,8 +132,8 @@ submitter:
     # forward the signed block to the builder.  The returned URL must be an absolute http(s) URL of
     # at most 2048 bytes of printable ASCII without spaces, or no URL is sent, even when it equals a
     # URL Vouch requested bids from.  When it equals a requested URL, Vouch sends it.  Otherwise
-    # Vouch sends the requested URL when exactly one distinct requested URL matches after
-    # normalising, and the returned URL if not.
+    # Vouch sends the requested URL when exactly one distinct requested URL that passes the same
+    # check matches after normalising, and the returned URL if not.
     beacon-node-addresses: ['localhost:4000', 'localhost:5051', 'localhost:5052']
   proposalpreparation:
     # beacon-node-addresses are the addresses to which to submit beacon proposal preparations.

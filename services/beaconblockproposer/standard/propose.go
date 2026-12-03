@@ -508,7 +508,7 @@ func normalizedBuilderURL(parsed url.URL) string {
 }
 
 // loggableBuilderURL keeps only a builder URL's scheme and host.  Userinfo, path, query and
-// fragment can all hold credentials, and builder_index tells builders apart.
+// fragment can all hold credentials, and builder_index identifies the winning builder.
 func loggableBuilderURL(builderURL string) string {
 	if builderURL == "" {
 		return ""
