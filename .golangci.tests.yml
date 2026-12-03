@@ -31,6 +31,7 @@ linters:
       analyze-types: true
       forbid:
         - pattern: ^time\.Sleep$
+          pkg: ^time$
           msg: "use testing/synctest to wait for goroutines and timers; sleeping is not synchronisation"
   exclusions:
     # Report issues from test files only.
