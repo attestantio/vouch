@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -387,22 +388,26 @@ func (s *Service) echoedBuilderURL(ctx context.Context,
 
 		return ""
 	}
+	exact := slices.ContainsFunc(builderConfig.Builders, func(builder *gloas.BuilderEntry) bool { return string(builder.URL) == builderURL })
 	// Check validity before matching: the config check is looser, so a requested URL can fail it.
 	parsed, valid := parsedBuilderURL(builderURL)
 	if !valid {
 		monitorBuilderURLEcho("invalid")
 		// loggableBuilderURL returns ASCII, so the cut cannot split a UTF-8 sequence.
 		loggable := loggableBuilderURL(builderURL)
-		log.Warn().Str("builder_url", loggable[:min(len(loggable), maxLoggedInvalidBuilderURLSize)]).Int("builder_url_length", len(builderURL)).Msg("Beacon node returned an invalid builder URL; not echoing it")
+		message := "Beacon node returned an invalid builder URL; not echoing it"
+		if exact {
+			// The fix is in the direct-builder config, not the beacon node.
+			message = "Beacon node returned a requested builder URL that is invalid; not echoing it"
+		}
+		log.Warn().Str("builder_url", loggable[:min(len(loggable), maxLoggedInvalidBuilderURLSize)]).Int("builder_url_length", len(builderURL)).Msg(message)
 
 		return ""
 	}
-	for _, builder := range builderConfig.Builders {
-		if string(builder.URL) == builderURL {
-			monitorBuilderURLEcho("exact")
+	if exact {
+		monitorBuilderURLEcho("exact")
 
-			return builderURL
-		}
+		return builderURL
 	}
 
 	normalized := normalizedBuilderURL(*parsed)

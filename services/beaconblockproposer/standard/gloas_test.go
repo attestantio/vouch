@@ -658,6 +658,7 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 	const noMatch = "Beacon node returned a builder URL that matches no requested builder; echoing it as returned"
 	const ambiguous = "Beacon node returned a builder URL that matches more than one requested builder; echoing it as returned"
 	const invalid = "Beacon node returned an invalid builder URL; not echoing it"
+	const invalidRequested = "Beacon node returned a requested builder URL that is invalid; not echoing it"
 	const missing = "Builder-backed proposal has no builder URL to echo; the proposal strategy did not pass it on"
 	maxLengthBuilderURL := "https://builder.example/" + strings.Repeat("a", 2048-len("https://builder.example/"))
 	// An invalid URL whose logged form, its scheme and host, is exactly the 256-byte log cap.
@@ -978,7 +979,7 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			name:               "SpaceConfiguredExact",
 			builders:           []*beaconblockproposer.EPBSBuilder{{URL: "https://builder.example/a b"}},
 			returnedBuilderURL: "https://builder.example/a b",
-			warning:            invalid,
+			warning:            invalidRequested,
 			warningLogURL:      "https://builder.example",
 			result:             "invalid",
 		},
@@ -1112,7 +1113,7 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 				"builder_url":   test.selectedLogURL,
 				"builder_index": builderIndex,
 			}), "%v", capture.Entries())
-			for _, message := range []string{noMatch, ambiguous, invalid, missing} {
+			for _, message := range []string{noMatch, ambiguous, invalid, invalidRequested, missing} {
 				fields := map[string]any{
 					"message":       message,
 					"level":         "warn",
