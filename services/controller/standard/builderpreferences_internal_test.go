@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	apiv1 "github.com/attestantio/go-eth2-client/api/v1"
@@ -96,32 +97,33 @@ func TestPublishProposerPreferencesSkipsBuilderPreferencesWithoutBuilderConfig(t
 }
 
 func TestPublishProposerPreferencesWithoutBuilderPreferencesPublisher(t *testing.T) {
-	ctx := context.Background()
 	accounts, err := testutil.CreateTestWalletAndAccounts([]phase0.ValidatorIndex{3}, "0x25295f0d1d592a90b333e26e85149708208e9f8e8bc18f6c77bd62f8ad7a6866")
 	require.NoError(t, err)
-	provider := &recordingProposerDutiesProvider{
-		duties:   []*apiv1.ProposerDuty{{Slot: 160, ValidatorIndex: 3}},
-		metadata: map[string]any{"dependent_root": phase0.Root{0x01}},
-	}
-	preferences := &recordingProposerPreferences{}
-	service := &Service{
-		chainTimeService:           &recordingChainTime{currentEpoch: 4, slotDuration: time.Second, slotsPerEpoch: 32},
-		proposerDutiesProvider:     provider,
-		proposerDutiesV2Provider:   provider,
-		validatingAccountsProvider: &proposerPreferencesAccountsProvider{accounts: accounts},
-		executionConfigProvider: &recordingExecutionConfigProvider{config: &beaconblockproposer.ProposerConfig{
-			EPBSBuilderConfig: &beaconblockproposer.EPBSBuilderConfig{Builders: []*beaconblockproposer.EPBSBuilder{{URL: "https://builder.example"}}},
-		}},
-		proposerPreferences:          preferences,
-		gloasForkEpoch:               5,
-		proposerPreferencesLookahead: 1,
-	}
+	synctest.Test(t, func(t *testing.T) {
+		provider := &recordingProposerDutiesProvider{
+			duties:   []*apiv1.ProposerDuty{{Slot: 160, ValidatorIndex: 3}},
+			metadata: map[string]any{"dependent_root": phase0.Root{0x01}},
+		}
+		preferences := &recordingProposerPreferences{}
+		service := &Service{
+			chainTimeService:           &recordingChainTime{currentEpoch: 4, slotDuration: time.Second, slotsPerEpoch: 32},
+			proposerDutiesProvider:     provider,
+			proposerDutiesV2Provider:   provider,
+			validatingAccountsProvider: &proposerPreferencesAccountsProvider{accounts: accounts},
+			executionConfigProvider: &recordingExecutionConfigProvider{config: &beaconblockproposer.ProposerConfig{
+				EPBSBuilderConfig: &beaconblockproposer.EPBSBuilderConfig{Builders: []*beaconblockproposer.EPBSBuilder{{URL: "https://builder.example"}}},
+			}},
+			proposerPreferences:          preferences,
+			gloasForkEpoch:               5,
+			proposerPreferencesLookahead: 1,
+		}
 
-	service.publishProposerPreferences(ctx, 5, phase0.Root{0x01})
-	// A builder preferences call on a nil publisher would panic in its goroutine.
-	time.Sleep(100 * time.Millisecond)
+		service.publishProposerPreferences(context.Background(), 5, phase0.Root{0x01})
+		// A builder preferences call on a nil publisher would panic in its goroutine, which runs before Wait returns.
+		synctest.Wait()
 
-	require.Len(t, preferences.duties, 1)
+		require.Len(t, preferences.duties, 1)
+	})
 }
 
 type builderPreferencesCall struct {
