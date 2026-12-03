@@ -369,7 +369,7 @@ func (s *Service) builderBid(ctx context.Context,
 		return
 	}
 
-	if err := s.verifyBidDetails(ctx, builderBid, slot, relayConfig, provider); err != nil {
+	if err := s.verifyBidDetails(ctx, builderBid, slot, parentHash, relayConfig, provider); err != nil {
 		errCh <- &builderBidError{
 			provider: provider,
 			err:      err,
@@ -444,10 +444,19 @@ func (*Service) getBidValue(_ context.Context,
 func (s *Service) verifyBidDetails(ctx context.Context,
 	bid *builderspec.VersionedSignedBuilderBid,
 	slot phase0.Slot,
+	parentHash phase0.Hash32,
 	relayConfig *beaconblockproposer.RelayConfig,
 	provider builderclient.BuilderBidProvider,
 ) error {
 	log := zerolog.Ctx(ctx)
+
+	bidParentHash, err := bid.ParentHash()
+	if err != nil {
+		return errors.Wrap(err, "failed to obtain builder bid parent hash")
+	}
+	if bidParentHash != parentHash {
+		return fmt.Errorf("provided parent hash %#x not expected value of %#x", bidParentHash, parentHash)
+	}
 
 	feeRecipient, err := bid.FeeRecipient()
 	if err != nil {
