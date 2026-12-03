@@ -13,6 +13,7 @@
 version: "2"
 run:
   timeout: 10m
+  modules-download-mode: readonly
   # Load test files, which .golangci.yml leaves out.
   tests: true
 issues:
@@ -26,6 +27,8 @@ linters:
     - forbidigo
   settings:
     forbidigo:
+      # Match by the resolved package, so a renamed import of time is caught too.
+      analyze-types: true
       forbid:
         - pattern: ^time\.Sleep$
           msg: "use testing/synctest to wait for goroutines and timers; sleeping is not synchronisation"
