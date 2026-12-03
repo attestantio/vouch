@@ -410,10 +410,12 @@ func (s *Service) echoedBuilderURL(ctx context.Context,
 	matches := make(map[string]struct{})
 	match := ""
 	for _, builder := range builderConfig.Builders {
-		requested = append(requested, loggableBuilderURL(string(builder.URL)))
-		if candidate, err := url.Parse(string(builder.URL)); err == nil && normalizedBuilderURL(*candidate) == normalized {
-			matches[string(builder.URL)] = struct{}{}
-			match = string(builder.URL)
+		requestedURL := string(builder.URL)
+		requested = append(requested, loggableBuilderURL(requestedURL))
+		// A match echoes the requested bytes, so they must pass the same check.
+		if candidate, valid := parsedBuilderURL(requestedURL); valid && normalizedBuilderURL(*candidate) == normalized {
+			matches[requestedURL] = struct{}{}
+			match = requestedURL
 		}
 	}
 	if len(matches) == 1 {

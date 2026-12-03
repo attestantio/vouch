@@ -983,6 +983,18 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			result:             "invalid",
 		},
 		{
+			// Lighthouse re-serialises a configured space as %20, but the requested bytes are
+			// what a normalised match echoes, so they must pass the echo check too.
+			name:               "SpaceConfiguredNormalized",
+			builders:           []*beaconblockproposer.EPBSBuilder{{URL: "https://builder.example/a b"}},
+			returnedBuilderURL: "https://builder.example/a%20b",
+			echoedBuilderURL:   "https://builder.example/a%20b",
+			selectedLogURL:     "https://builder.example",
+			warning:            noMatch,
+			warningLogURL:      "https://builder.example",
+			result:             "unmatched",
+		},
+		{
 			name:               "Delete",
 			builders:           builders,
 			returnedBuilderURL: "https://builder.example/\x7f",
