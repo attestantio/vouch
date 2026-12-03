@@ -407,19 +407,19 @@ func (s *Service) echoedBuilderURL(ctx context.Context,
 	normalized := normalizedBuilderURL(*parsed)
 	requested := make([]string, 0, len(builderConfig.Builders))
 	matches := make(map[string]struct{})
+	match := ""
 	for _, builder := range builderConfig.Builders {
 		requested = append(requested, loggableBuilderURL(string(builder.URL)))
 		if candidate, err := url.Parse(string(builder.URL)); err == nil && normalizedBuilderURL(*candidate) == normalized {
 			matches[string(builder.URL)] = struct{}{}
+			match = string(builder.URL)
 		}
 	}
 	if len(matches) == 1 {
 		monitorBuilderURLEcho("normalized")
 		// Echo the URL as requested rather than as returned: Lighthouse re-serialises the URL it
 		// returns, and Lodestar forwards the block only to the exact URL it requested bids from.
-		for match := range matches {
-			return match
-		}
+		return match
 	}
 
 	// An unmatched or ambiguous URL comes from one beacon node but is echoed to every node Vouch
