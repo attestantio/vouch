@@ -77,6 +77,8 @@ func (s *Service) PublishBuilderPreferences(ctx context.Context,
 		}
 	}
 	pubkey := util.ValidatorPubkey(account)
+	// Claim before waiting, so at most one goroutine per duty waits each slot.  Acquire fails only
+	// once the proposal slot has started, when no attempt is allowed anyway.
 	claimed, first := s.claimBuilderPreferencesAttempt(slot, pubkey)
 	if !claimed {
 		return
