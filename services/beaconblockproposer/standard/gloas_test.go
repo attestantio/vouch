@@ -21,6 +21,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	mockblockauctioneer "github.com/attestantio/go-block-relay/services/blockauctioneer/mock"
 	consensusapi "github.com/attestantio/go-eth2-client/api"
@@ -1015,6 +1016,15 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			result:             "invalid",
 		},
 		{
+			// Logged URLs are percent-escaped, so the cut leaves valid UTF-8.
+			name:               "NotASCIIOverLogCap",
+			builders:           builders,
+			returnedBuilderURL: "https://builder.example/" + strings.Repeat("\u00e9", 200),
+			warning:            invalid,
+			warningLogURL:      ("https://builder.example/" + strings.Repeat("%C3%A9", 200))[:256],
+			result:             "invalid",
+		},
+		{
 			name:               "OverMaxLength",
 			builders:           builders,
 			returnedBuilderURL: maxLengthBuilderURL + "a",
@@ -1103,6 +1113,7 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 				require.NotContains(t, fmt.Sprint(entry), "key=secret")
 				require.NotContains(t, fmt.Sprint(entry), "#secret")
 				require.NotContains(t, fmt.Sprint(entry), "X-Injected")
+				require.True(t, utf8.ValidString(fmt.Sprint(entry)), "%v", entry)
 			}
 		})
 	}

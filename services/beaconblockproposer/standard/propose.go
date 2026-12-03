@@ -391,6 +391,7 @@ func (s *Service) echoedBuilderURL(ctx context.Context,
 	parsed, valid := parsedBuilderURL(builderURL)
 	if !valid {
 		monitorBuilderURLEcho("invalid")
+		// loggableBuilderURL returns ASCII, so the cut cannot split a UTF-8 sequence.
 		loggable := loggableBuilderURL(builderURL)
 		log.Warn().Str("builder_url", loggable[:min(len(loggable), maxLoggedInvalidBuilderURLSize)]).Int("builder_url_length", len(builderURL)).Msg("Beacon node returned an invalid builder URL; not echoing it")
 
