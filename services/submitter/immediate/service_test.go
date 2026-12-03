@@ -403,7 +403,7 @@ func TestSubmitProposal(t *testing.T) {
 		require.NoError(t, err)
 
 		t.Run(test.name, func(t *testing.T) {
-			err := s.SubmitProposal(context.Background(), test.proposal)
+			err := s.SubmitProposal(context.Background(), &api.SubmitProposalOpts{Proposal: test.proposal})
 			if test.err != "" {
 				require.EqualError(t, err, test.err)
 			} else {
@@ -411,6 +411,45 @@ func TestSubmitProposal(t *testing.T) {
 			}
 		})
 	}
+}
+
+type capturingProposalSubmitter struct {
+	calls      int
+	proposal   *api.VersionedSignedProposal
+	builderURL string
+}
+
+func (s *capturingProposalSubmitter) SubmitProposal(_ context.Context, opts *api.SubmitProposalOpts) error {
+	s.calls++
+	s.proposal = opts.Proposal
+	s.builderURL = opts.BuilderURL
+
+	return nil
+}
+
+func TestSubmitProposalPassesOptions(t *testing.T) {
+	proposalSubmitter := &capturingProposalSubmitter{}
+	s, err := newTestService(context.Background(),
+		immediate.WithLogLevel(zerolog.Disabled),
+		immediate.WithAttestationsSubmitter(mock.NewAttestationsSubmitter()),
+		immediate.WithProposalSubmitter(proposalSubmitter),
+		immediate.WithBeaconCommitteeSubscriptionsSubmitter(mock.NewBeaconCommitteeSubscriptionsSubmitter()),
+		immediate.WithAggregateAttestationsSubmitter(mock.NewAggregateAttestationsSubmitter()),
+		immediate.WithProposalPreparationsSubmitter(mock.NewProposalPreparationsSubmitter()),
+		immediate.WithSyncCommitteeSubscriptionsSubmitter(mock.NewSyncCommitteeSubscriptionsSubmitter()),
+		immediate.WithSyncCommitteeMessagesSubmitter(mock.NewSyncCommitteeMessagesSubmitter()),
+		immediate.WithSyncCommitteeContributionsSubmitter(mock.NewSyncCommitteeContributionsSubmitter()),
+	)
+	require.NoError(t, err)
+
+	require.EqualError(t, s.SubmitProposal(context.Background(), nil), "no proposal supplied")
+	require.Zero(t, proposalSubmitter.calls)
+
+	proposal := &api.VersionedSignedProposal{}
+	require.NoError(t, s.SubmitProposal(context.Background(), &api.SubmitProposalOpts{Proposal: proposal, BuilderURL: "https://builder.example"}))
+	require.Equal(t, 1, proposalSubmitter.calls)
+	require.Same(t, proposal, proposalSubmitter.proposal)
+	require.Equal(t, "https://builder.example", proposalSubmitter.builderURL)
 }
 
 func TestSubmitAttestations(t *testing.T) {

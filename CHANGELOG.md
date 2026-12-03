@@ -1,10 +1,12 @@
 dev:
   - reject a builder bid whose execution payload header parent hash differs from the requested parent hash
+  - submit gloas builder preferences, carrying each direct builder's max_execution_payment, through the beacon nodes in the epoch before a proposal; the proposal reuses the request authorizations signed for them, and signs any that are missing concurrently
   - update go-eth2-client to v0.30.4; gloas ePBS proposal selection still treats a proposal with an unknown execution value as unranked, now that go-eth2-client counts an unknown value as zero in Value()
   - wait from the gloas attestation deadline on gloas slots in static-delay multi-instance, rather than from the pre-gloas one; align the pre-gloas deadline with the controller, including controller.max-attestation-delay, and refuse to start when gloas is scheduled and SLOT_DURATION_MS differs from SECONDS_PER_SLOT
   - refuse to start static-delay multi-instance when the attestation deadline plus multiinstance.static-delay.attester-delay reaches the end of the slot, where a takeover attestation would always be late
   - update golang.org/x/net to v0.62.0 to pick up the golang.org/x/net/html denial-of-service fix (CVE-2026-78661)
   - build with Go 1.26.11 to pick up the net/http denial-of-service fix (CVE-2026-97054)
+  - echo the winning builder's Eth-Builder-Url to every beacon node the multinode submitter publishes through when publishing a builder-backed ePBS proposal, unless it is not an absolute http(s) URL of printable ASCII without spaces, at most 2048 bytes: the requested direct-builder URL it matches exactly or, failing that, uniquely after normalising scheme and host case, default ports and an empty path, among requested URLs that pass the same checks; otherwise the returned URL with a warning; log builder_url (scheme and host only) and builder_index on "Selected Gloas proposal", and count each outcome in vouch_beaconblockproposal_process_builder_url_echoes_total
 
 1.14.0-alpha.2:
   - update golang.org/x/net to v0.60.0 and build the Docker image with Go 1.26.10 to pick up HTTP/2, Range header and TLS denial-of-service fixes and a crypto/x509 fix; building now requires Go 1.26

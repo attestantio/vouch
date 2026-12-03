@@ -153,7 +153,7 @@ The top-level `min_bid` is the minimum P2P bid, in Gwei. It is a decimal integer
 Each direct-builder entry requires `url`, `auth_data`, `builder_pubkeys` and `max_execution_payment`. `min_bid` and `builder_boost_factor` are optional; an omitted value inherits the P2P value resolved for the proposer being served. An explicit `null` is invalid, as it is for the root and proposer fields. `--proposer-config-check` shows the resolved values, including the inherited ones. The execution configuration itself is not rewritten: an omitted field stays omitted.
 
 - `url` is an absolute HTTP or HTTPS URL, at most 2048 bytes.
-- `auth_data` is non-empty, `0x`-prefixed opaque hex agreed with the builder, at most 4096 decoded bytes. Vouch binds it to the proposal slot and signs it through the validator signer. It is emitted only in that authenticated request. Logs, metrics, errors, configuration dumps, and `--proposer-config-check` never expose its value, hash, or length. Configuration output shows `"redacted"` instead.
+- `auth_data` is non-empty, `0x`-prefixed opaque hex agreed with the builder, at most 4096 decoded bytes. Vouch binds it to the proposal slot and signs it through the validator signer. It is emitted only in that authenticated request and in the builder preferences Vouch submits for the same slot. The logs, metrics, errors, configuration dumps, and `--proposer-config-check` output that Vouch generates never include its value, hash, or length. Error text that a beacon node returns, which Vouch can log, and the beacon node client's trace and debug logs can contain it. Configuration output shows `"redacted"` instead.
 - `builder_pubkeys` contains at most 64 BLS public keys. An empty list accepts a bid signed by any builder key returned by that endpoint.
 - `max_execution_payment` and `min_bid` are decimal Gwei integer strings in the unsigned 64-bit range.
 - The beacon node values a bid from an entry at its `value` plus `min(execution_payment, max_execution_payment)`, and rejects it if that is below the entry's `min_bid`. So `min_bid` may exceed `max_execution_payment`, including when it is inherited: the bid's `value` must cover the difference.
@@ -162,6 +162,10 @@ Each direct-builder entry requires `url`, `auth_data`, `builder_pubkeys` and `ma
 A builder list contains at most 64 entries. Entries sharing both URL and authorization are invalid.
 
 If Vouch cannot sign the authorization for a proposal, it logs a warning and requests that block without direct builders. Local and P2P bids remain eligible.
+
+In the epoch before a proposal, Vouch signs the authorization for each direct builder and submits builder preferences, carrying the entry's `max_execution_payment`, through the beacon nodes it uses for proposals. Each beacon node forwards them to the builder, so one node accepting an entry is enough. The proposal reuses these authorizations; it signs again only entries whose URL or `auth_data` changed. Vouch retries an entry that reached no builder at most once per slot until the proposal slot, and logs a warning naming the builder host the first time it fails. A submission cut off at the proposal slot logs its unreached builders at debug instead, and does not count as that first failure. A failed submission never stops the proposal. Vouch makes no submission for a proposer with no direct builders.
+
+With multiple Vouch instances, every instance submits builder preferences for every proposal, so an instance that takes over a proposal already has its authorizations signed. Give every instance the same execution configuration: a builder keeps the last preferences it receives, so instances with different `max_execution_payment` values leave the builder with whichever arrived last.
 
 Each field resolves independently, and the first value present wins:
 
