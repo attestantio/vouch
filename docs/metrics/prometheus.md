@@ -123,7 +123,7 @@ There is also a companion metric `vouch_client_operation_requests_total`, which 
   - "normalized" the URL equals one requested URL only after lowercasing the scheme and host (except an IPv6 zone, which keeps its case), dropping the default port and writing an empty path as "/", and the requested URL is echoed, because some beacon nodes forward only to the exact URL they requested bids from
   - "unmatched" the URL matches no requested URL; it is echoed as returned and a warning is logged
   - "ambiguous" the URL matches more than one requested URL after normalisation; it is echoed as returned and a warning is logged
-  - "invalid" the URL is not an absolute http or https URL of printable ASCII without spaces, of at most 2048 bytes; it is not echoed and a warning is logged
+  - "invalid" the URL is not an absolute http or https URL of printable ASCII without spaces, of at most 2048 bytes; it is not echoed, even when it equals a requested URL, and a warning is logged
   - "missing" the proposal strategy passed on no URL although the proposal's source was not "p2p_builder"; nothing is echoed and a warning is logged
 
 "unmatched" also occurs when a beacon node runs an auction with builders of its own, when Vouch requested no direct builders because it could not sign their authorisation, or when a Lighthouse node returns a configured URL that is not in canonical form, for example one with dot segments, a short IPv4 or long IPv6 address, a non-ASCII host or an empty port.  Otherwise only "exact" and "normalized" are expected, so an increase in the other results is worth an alert.

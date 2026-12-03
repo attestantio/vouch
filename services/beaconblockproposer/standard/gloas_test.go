@@ -962,6 +962,15 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			result:             "invalid",
 		},
 		{
+			// The config check accepts a space, but an exact match must still pass the echo check.
+			name:               "SpaceConfiguredExact",
+			builders:           []*beaconblockproposer.EPBSBuilder{{URL: "https://builder.example/a b"}},
+			returnedBuilderURL: "https://builder.example/a b",
+			warning:            invalid,
+			warningLogURL:      "https://builder.example/a%20b",
+			result:             "invalid",
+		},
+		{
 			name:               "Delete",
 			builders:           builders,
 			returnedBuilderURL: "https://builder.example/\x7f",

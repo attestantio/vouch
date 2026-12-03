@@ -387,14 +387,7 @@ func (s *Service) echoedBuilderURL(ctx context.Context,
 
 		return ""
 	}
-	for _, builder := range builderConfig.Builders {
-		if string(builder.URL) == builderURL {
-			monitorBuilderURLEcho("exact")
-
-			return builderURL
-		}
-	}
-
+	// Check validity before matching: the config check is looser, so a requested URL can fail it.
 	parsed, valid := parsedBuilderURL(builderURL)
 	if !valid {
 		monitorBuilderURLEcho("invalid")
@@ -403,6 +396,14 @@ func (s *Service) echoedBuilderURL(ctx context.Context,
 
 		return ""
 	}
+	for _, builder := range builderConfig.Builders {
+		if string(builder.URL) == builderURL {
+			monitorBuilderURLEcho("exact")
+
+			return builderURL
+		}
+	}
+
 	normalized := normalizedBuilderURL(*parsed)
 	requested := make([]string, 0, len(builderConfig.Builders))
 	matches := make(map[string]struct{})
