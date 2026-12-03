@@ -1,0 +1,42 @@
+# golangci-lint configuration for test files
+# Documentation: https://golangci-lint.run/usage/configuration/
+#
+# .golangci.yml sets run.tests to false, so none of its linters see a _test.go
+# file. This config loads tests and reports issues from test files only. CI runs
+# it as a second step with the same custom binary:
+#
+#   ./custom-gcl run --config=.golangci.tests.yml
+#
+# CI reports only issues on lines a pull request or push changes, so existing
+# findings fail the job only when a change touches their lines.
+
+version: "2"
+run:
+  timeout: 10m
+  modules-download-mode: readonly
+  # Load test files, which .golangci.yml leaves out.
+  tests: true
+issues:
+  # Report every finding. The defaults stop at 50 per linter and 3 per message.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+linters:
+  # Enable only the linters listed below.
+  default: none
+  enable:
+    - forbidigo
+  settings:
+    forbidigo:
+      # Match by the resolved package, so a renamed import of time is caught too.
+      analyze-types: true
+      # Lint every test file. By default forbidigo skips a whole-file example: one Example, other
+      # declarations and no Test or Benchmark, which would miss a Fuzz test in it.
+      exclude-godoc-examples: false
+      forbid:
+        - pattern: ^time\.Sleep$
+          pkg: ^time$
+          msg: "use testing/synctest to wait for goroutines and timers; sleeping is not synchronisation"
+  exclusions:
+    # Report issues from test files only.
+    paths-except:
+      - _test\.go$
