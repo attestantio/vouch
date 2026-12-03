@@ -29,8 +29,8 @@ linters:
     forbidigo:
       # Match by the resolved package, so a renamed import of time is caught too.
       analyze-types: true
-      # Lint every test file. By default forbidigo skips a file that has an Example and no Test or
-      # Benchmark, which would miss a Fuzz test in it.
+      # Lint every test file. By default forbidigo skips a whole-file example: one Example, other
+      # declarations and no Test or Benchmark, which would miss a Fuzz test in it.
       exclude-godoc-examples: false
       forbid:
         - pattern: ^time\.Sleep$
