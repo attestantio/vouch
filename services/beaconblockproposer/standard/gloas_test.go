@@ -660,8 +660,8 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 	const invalid = "Beacon node returned an invalid builder URL; not echoing it"
 	const missing = "Builder-backed proposal has no builder URL to echo; the proposal strategy did not pass it on"
 	maxLengthBuilderURL := "https://builder.example/" + strings.Repeat("a", 2048-len("https://builder.example/"))
-	// An invalid URL whose logged form is exactly the 256-byte log cap.
-	logCapInvalidBuilderURL := "ftp://builder.example/" + strings.Repeat("a", 256-len("ftp://builder.example/"))
+	// An invalid URL whose logged form, its scheme and host, is exactly the 256-byte log cap.
+	logCapInvalidBuilderURL := "ftp://" + strings.Repeat("a", 256-len("ftp://")) + "/gloas"
 	builders := []*beaconblockproposer.EPBSBuilder{
 		{URL: "https://other.example"},
 		{URL: builderURL},
@@ -696,7 +696,7 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			builders:           builders,
 			returnedBuilderURL: builderURL,
 			echoedBuilderURL:   builderURL,
-			selectedLogURL:     builderURL,
+			selectedLogURL:     "https://builder.example",
 			result:             "exact",
 		},
 		{
@@ -704,7 +704,7 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			builders:           builders,
 			returnedBuilderURL: secretBuilderURL,
 			echoedBuilderURL:   secretBuilderURL,
-			selectedLogURL:     "https://secret.example/gloas",
+			selectedLogURL:     "https://secret.example",
 			result:             "exact",
 		},
 		{
@@ -722,7 +722,7 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			builders:           builders,
 			returnedBuilderURL: "HTTPS://mixed.example/Gloas",
 			echoedBuilderURL:   "https://Mixed.Example/Gloas",
-			selectedLogURL:     "https://Mixed.Example/Gloas",
+			selectedLogURL:     "https://Mixed.Example",
 			result:             "normalized",
 		},
 		{
@@ -730,7 +730,7 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			builders:           builders,
 			returnedBuilderURL: "https://port.example/gloas",
 			echoedBuilderURL:   "https://port.example:443/gloas",
-			selectedLogURL:     "https://port.example:443/gloas",
+			selectedLogURL:     "https://port.example:443",
 			result:             "normalized",
 		},
 		{
@@ -746,9 +746,9 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			builders:           builders,
 			returnedBuilderURL: "https://mixed.example/gloas",
 			echoedBuilderURL:   "https://mixed.example/gloas",
-			selectedLogURL:     "https://mixed.example/gloas",
+			selectedLogURL:     "https://mixed.example",
 			warning:            noMatch,
-			warningLogURL:      "https://mixed.example/gloas",
+			warningLogURL:      "https://mixed.example",
 			result:             "unmatched",
 		},
 		{
@@ -756,9 +756,9 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			builders:           builders,
 			returnedBuilderURL: "http://plain.example/",
 			echoedBuilderURL:   "http://plain.example/",
-			selectedLogURL:     "http://plain.example/",
+			selectedLogURL:     "http://plain.example",
 			warning:            noMatch,
-			warningLogURL:      "http://plain.example/",
+			warningLogURL:      "http://plain.example",
 			result:             "unmatched",
 		},
 		{
@@ -766,9 +766,9 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			builders:           builders,
 			returnedBuilderURL: "https://dup.example/",
 			echoedBuilderURL:   "https://dup.example/",
-			selectedLogURL:     "https://dup.example/",
+			selectedLogURL:     "https://dup.example",
 			warning:            ambiguous,
-			warningLogURL:      "https://dup.example/",
+			warningLogURL:      "https://dup.example",
 			result:             "ambiguous",
 		},
 		{
@@ -800,22 +800,33 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			result:             "unmatched",
 		},
 		{
+			// Some builders carry a token in the path, so logs drop it.
+			name:               "TokenInPath",
+			builders:           builders,
+			returnedBuilderURL: "https://builder.example/secret-token",
+			echoedBuilderURL:   "https://builder.example/secret-token",
+			selectedLogURL:     "https://builder.example",
+			warning:            noMatch,
+			warningLogURL:      "https://builder.example",
+			result:             "unmatched",
+		},
+		{
 			name:               "NearMissBuilderURL",
 			builders:           builders,
 			returnedBuilderURL: builderURL + "/",
 			echoedBuilderURL:   builderURL + "/",
-			selectedLogURL:     builderURL + "/",
+			selectedLogURL:     "https://builder.example",
 			warning:            noMatch,
-			warningLogURL:      builderURL + "/",
+			warningLogURL:      "https://builder.example",
 			result:             "unmatched",
 		},
 		{
 			name:               "NoBuildersConfigured",
 			returnedBuilderURL: builderURL,
 			echoedBuilderURL:   builderURL,
-			selectedLogURL:     builderURL,
+			selectedLogURL:     "https://builder.example",
 			warning:            noMatch,
-			warningLogURL:      builderURL,
+			warningLogURL:      "https://builder.example",
 			result:             "unmatched",
 		},
 		{
@@ -841,14 +852,14 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			result:             "normalized",
 		},
 		{
-			// Logs keep the escaped path, which tells it apart from /team/a.
+			// The escaped path is not the same as /team/a.
 			name:               "EscapedPathUnmatched",
 			builders:           builders,
 			returnedBuilderURL: "https://escaped.example/team/a",
 			echoedBuilderURL:   "https://escaped.example/team/a",
-			selectedLogURL:     "https://escaped.example/team/a",
+			selectedLogURL:     "https://escaped.example",
 			warning:            noMatch,
-			warningLogURL:      "https://escaped.example/team/a",
+			warningLogURL:      "https://escaped.example",
 			result:             "unmatched",
 		},
 		{
@@ -856,7 +867,7 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			builders:           builders,
 			returnedBuilderURL: "https://escaped.example/team%2Fa",
 			echoedBuilderURL:   "https://escaped.example/team%2Fa",
-			selectedLogURL:     "https://escaped.example/team%2Fa",
+			selectedLogURL:     "https://escaped.example",
 			result:             "exact",
 		},
 		{
@@ -901,7 +912,7 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			builders:           builders,
 			returnedBuilderURL: "ftp://builder.example/gloas",
 			warning:            invalid,
-			warningLogURL:      "ftp://builder.example/gloas",
+			warningLogURL:      "ftp://builder.example",
 			result:             "invalid",
 		},
 		{
@@ -909,7 +920,7 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			builders:           builders,
 			returnedBuilderURL: "ftp://user:secret@secret.example/gloas?key=secret",
 			warning:            invalid,
-			warningLogURL:      "ftp://secret.example/gloas",
+			warningLogURL:      "ftp://secret.example",
 			result:             "invalid",
 		},
 		{
@@ -959,7 +970,7 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			builders:           builders,
 			returnedBuilderURL: "https://builder.example/a b",
 			warning:            invalid,
-			warningLogURL:      "https://builder.example/a%20b",
+			warningLogURL:      "https://builder.example",
 			result:             "invalid",
 		},
 		{
@@ -968,7 +979,7 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			builders:           []*beaconblockproposer.EPBSBuilder{{URL: "https://builder.example/a b"}},
 			returnedBuilderURL: "https://builder.example/a b",
 			warning:            invalid,
-			warningLogURL:      "https://builder.example/a%20b",
+			warningLogURL:      "https://builder.example",
 			result:             "invalid",
 		},
 		{
@@ -992,9 +1003,9 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			builders:           builders,
 			returnedBuilderURL: "https://builder.example/!~",
 			echoedBuilderURL:   "https://builder.example/!~",
-			selectedLogURL:     "https://builder.example/!~",
+			selectedLogURL:     "https://builder.example",
 			warning:            noMatch,
-			warningLogURL:      "https://builder.example/!~",
+			warningLogURL:      "https://builder.example",
 			result:             "unmatched",
 		},
 		{
@@ -1002,9 +1013,9 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			builders:           builders,
 			returnedBuilderURL: maxLengthBuilderURL,
 			echoedBuilderURL:   maxLengthBuilderURL,
-			selectedLogURL:     maxLengthBuilderURL,
+			selectedLogURL:     "https://builder.example",
 			warning:            noMatch,
-			warningLogURL:      maxLengthBuilderURL,
+			warningLogURL:      "https://builder.example",
 			result:             "unmatched",
 		},
 		{
@@ -1012,16 +1023,16 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			builders:           builders,
 			returnedBuilderURL: logCapInvalidBuilderURL,
 			warning:            invalid,
-			warningLogURL:      logCapInvalidBuilderURL,
+			warningLogURL:      logCapInvalidBuilderURL[:256],
 			result:             "invalid",
 		},
 		{
 			// Logged URLs are percent-escaped, so the cut leaves valid UTF-8.
 			name:               "NotASCIIOverLogCap",
 			builders:           builders,
-			returnedBuilderURL: "https://builder.example/" + strings.Repeat("\u00e9", 200),
+			returnedBuilderURL: "https://" + strings.Repeat("\u00e9", 200) + ".example",
 			warning:            invalid,
-			warningLogURL:      ("https://builder.example/" + strings.Repeat("%C3%A9", 200))[:256],
+			warningLogURL:      ("https://" + strings.Repeat("%C3%A9", 200))[:256],
 			result:             "invalid",
 		},
 		{
@@ -1029,7 +1040,7 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 			builders:           builders,
 			returnedBuilderURL: maxLengthBuilderURL + "a",
 			warning:            invalid,
-			warningLogURL:      maxLengthBuilderURL[:256],
+			warningLogURL:      "https://builder.example",
 			result:             "invalid",
 		},
 		{
@@ -1112,6 +1123,7 @@ func TestProposeGloasBuilderURLEcho(t *testing.T) {
 				require.NotContains(t, fmt.Sprint(entry), "secret@")
 				require.NotContains(t, fmt.Sprint(entry), "key=secret")
 				require.NotContains(t, fmt.Sprint(entry), "#secret")
+				require.NotContains(t, fmt.Sprint(entry), "secret-token")
 				require.NotContains(t, fmt.Sprint(entry), "X-Injected")
 				require.True(t, utf8.ValidString(fmt.Sprint(entry)), "%v", entry)
 			}

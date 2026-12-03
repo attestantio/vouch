@@ -500,8 +500,8 @@ func normalizedBuilderURL(parsed url.URL) string {
 	return parsed.String()
 }
 
-// loggableBuilderURL drops a builder URL's userinfo, query and fragment, which can hold
-// credentials.  It keeps the path.
+// loggableBuilderURL keeps only a builder URL's scheme and host.  Userinfo, path, query and
+// fragment can all hold credentials, and builder_index tells builders apart.
 func loggableBuilderURL(builderURL string) string {
 	if builderURL == "" {
 		return ""
@@ -512,7 +512,7 @@ func loggableBuilderURL(builderURL string) string {
 		return "<invalid>"
 	}
 
-	return (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host, Path: parsed.Path, RawPath: parsed.RawPath}).String()
+	return (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host}).String()
 }
 
 func (s *Service) obtainEPBSProposal(ctx context.Context,
