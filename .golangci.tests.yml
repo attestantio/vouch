@@ -7,8 +7,8 @@
 #
 #   ./custom-gcl run --config=.golangci.tests.yml
 #
-# CI reports only issues new in a pull request, so existing findings do not fail
-# the job.
+# CI reports only issues on lines a pull request or push changes, so existing
+# findings fail the job only when a change touches their lines.
 
 version: "2"
 run:
@@ -29,6 +29,9 @@ linters:
     forbidigo:
       # Match by the resolved package, so a renamed import of time is caught too.
       analyze-types: true
+      # Lint every test file. By default forbidigo skips a file that has an Example and no Test or
+      # Benchmark, which would miss a Fuzz test in it.
+      exclude-godoc-examples: false
       forbid:
         - pattern: ^time\.Sleep$
           pkg: ^time$
