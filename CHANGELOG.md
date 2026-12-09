@@ -1,54 +1,36 @@
-dev:
-  - submit gloas builder preferences, carrying each direct builder's max_execution_payment, through the beacon nodes in the epoch before a proposal; the proposal reuses the request authorizations signed for them, and signs any that are missing concurrently
-  - update go-eth2-client to v0.30.4; gloas ePBS proposal selection still treats a proposal with an unknown execution value as unranked, now that go-eth2-client counts an unknown value as zero in Value()
-  - wait from the gloas attestation deadline on gloas slots in static-delay multi-instance, rather than from the pre-gloas one; align the pre-gloas deadline with the controller, including controller.max-attestation-delay, and refuse to start when gloas is scheduled and SLOT_DURATION_MS differs from SECONDS_PER_SLOT
-  - refuse to start static-delay multi-instance when the attestation deadline plus multiinstance.static-delay.attester-delay reaches the end of the slot, where a takeover attestation would always be late
-  - update golang.org/x/net to v0.62.0 to pick up the golang.org/x/net/html denial-of-service fix (CVE-2026-78661)
-  - build with Go 1.26.11 to pick up the net/http denial-of-service fix (CVE-2026-97054)
-  - echo the winning builder's Eth-Builder-Url to every beacon node the multinode submitter publishes through when publishing a builder-backed ePBS proposal, unless it is not an absolute http(s) URL of printable ASCII without spaces, at most 2048 bytes: the requested direct-builder URL it matches exactly or, failing that, uniquely after normalising scheme and host case, default ports and an empty path, among requested URLs that pass the same checks; otherwise the returned URL with a warning; log builder_url (scheme and host only) and builder_index on "Selected Gloas proposal", and count each outcome in vouch_beaconblockproposal_process_builder_url_echoes_total
-
-1.14.0-alpha.2:
-  - update golang.org/x/net to v0.60.0 and build the Docker image with Go 1.26.10 to pick up HTTP/2, Range header and TLS denial-of-service fixes and a crypto/x509 fix; building now requires Go 1.26
-  - update go-eth2-client to v0.30.2
-  - deprecate controller.max-attestation-delay, controller.attestation-aggregation-delay, controller.max-sync-committee-message-delay and controller.sync-committee-aggregation-delay; they now apply to pre-gloas slots only, gloas slots always use the spec-derived deadlines with no way to set an earlier one, and each one set to a non-zero value logs a warning at startup
-  - refuse to start unless each of those four options is 0 or a positive duration with a unit that is less than the slot duration, such as 2s; viper previously read "abc" as 0, 4 as 4ns, and accepted negative durations and durations past the end of the slot
-  - add builderconfig.fallback-min-bid and builderconfig.fallback-builder-boost-factor, fallback gloas ePBS P2P values used when the execution configuration does not supply them, including with no configuration URL, no configuration loaded yet, or a version 1 configuration
-  - refuse to start when builderconfig.fallback-min-bid or builderconfig.fallback-builder-boost-factor is not a non-negative integer, instead of silently using 0
-  - name the key and the bad value when blockrelay.fallback-gas-limit is not a non-negative integer
-  - min_value no longer sets the gloas ePBS min_bid; a configuration with min_value but no ePBS min_bid logs a warning naming epbs_builder_config.min_bid once rather than on every fetch
-  - direct-builder entries may omit min_bid and builder_boost_factor, inheriting the P2P values resolved for the proposer being served
-  - add gloas self-build beacon block proposal path: request an ePBS proposal with its payload, sign the beacon block and matching execution payload envelope, then publish the block followed by its envelope
-  - refuse a self-build gloas proposal whose execution payload pays no fee recipient, before its envelope is signed
-  - extend the first and best beaconblockproposal strategies for ePBS proposals, rejecting malformed or payload-excluded responses when payload inclusion was requested
-  - route the simple beaconblockproposal style through the first strategy; beacon node clients that do not support ePBS proposals now fail at startup
-  - skip the relay auction under gloas and warn operators that their relay settings are ignored
-  - add eth2client.custom-spec-support to enable dynamic SSZ encoding and decoding for beacon nodes using a non-mainnet preset
-  - cache the hard fork schedule in chaintime; known-fork lookups are allocation-free and unknown forks trigger a coalesced refresh
-  - do not update execution chain head state from gloas blocks, as an execution payload bid carries no execution block number
+1.14.0-beta.2:
+  - add gloas (ePBS) support
+  - add gloas self-build beacon block proposal path: request an ePBS proposal with its payload, sign the beacon block and execution payload envelope, publish the block then the envelope
+  - accept the beacon node's gloas auction result, signing and publishing only the block when a builder won
+  - extend the first and best beaconblockproposal strategies for ePBS proposals; the simple style now routes through first, so beacon nodes that do not support ePBS proposals fail at startup
+  - skip the relay auction under gloas and warn that relay settings are ignored
+  - resolve gloas P2P and direct-builder policy from version 2 execution configuration (epbs_builder_config), signing slot-bound direct-builder authorizations
+  - add builderconfig.fallback-min-bid and builderconfig.fallback-builder-boost-factor, used when the execution configuration does not supply them
+  - warn when execution configuration min_value is ignored because there is no epbs_builder_config.min_bid
+  - echo the winning builder's Eth-Builder-Url to the beacon nodes when publishing a builder-won block
+  - add proposer preferences service, signing and publishing fee recipient and gas limit preferences to beacon nodes ahead of each proposal, driven by head_v2 dependent roots
+  - submit builder preferences, with each direct builder's max_execution_payment, to every node concurrently in the epoch before a proposal, reusing the signed request authorizations
+  - add payload timeliness committee duty, voting on whether the execution payload was revealed on time
+  - cast the payload timeliness vote on execution_payload_available events, with the payload attestation deadline as fallback
+  - add payloadattestationdata strategies (simple, first, majority) with strategies.payloadattestationdata options
+  - submit payload attestation messages through the immediate, multinode and null submitters
+  - create and submit gloas attestations and aggregates, preserving the payload vote and rejecting invalid gloas attestation indices
+  - derive the controller duty deadlines from the chain specification, per duty slot, retaining the legacy timing before gloas
+  - deprecate and default to 0 controller.max-attestation-delay, controller.attestation-aggregation-delay, controller.max-sync-committee-message-delay and controller.sync-committee-aggregation-delay; they apply to pre-gloas slots only
+  - validate those options at startup, refusing negative values, values with no unit and values past the end of the slot
+  - wait from the gloas attestation deadline in static-delay multi-instance, and refuse to start when the deadline plus the attester delay passes the end of the slot or SLOT_DURATION_MS differs from SECONDS_PER_SLOT
+  - add eth2client.custom-spec-support for beacon nodes using a non-mainnet preset
+  - do not update execution chain head state from gloas blocks
   - report "builder" as a beacon block proposal source method
-  - preserve the beacon node's gloas payload vote in both the attestation signing root and the submitted attestation, rejecting an invalid vote before signing
-  - convert gloas aggregate attestations and signed aggregate-and-proof containers for aggregation and submission, rejecting a missing gloas arm before signing
-  - derive the four controller duty deadlines from the chain specification, choosing the pre-gloas or gloas deadline per duty from that duty's slot and retaining the legacy timing for pre-gloas networks
-  - default controller.max-attestation-delay, controller.attestation-aggregation-delay, controller.max-sync-committee-message-delay and controller.sync-committee-aggregation-delay to 0; the hardcoded defaults made the spec-derived deadlines unreachable
-  - add the payload timeliness committee duty: fetch PTC duties for the epoch, group each slot's validators into one job scheduled inside the gloas payload timing window, and vote on whether the slot's execution payload was revealed on time
-  - submit versioned payload attestations through the immediate, multinode and null submitters, batching signatures for validators that share a slot
-  - cast the payload timeliness vote on the first execution_payload_available event from the payload attestation data beacon nodes, keeping the payload attestation deadline as the fallback, and drop the 250ms delay after that deadline
-  - retry unavailable payload attestation data every 50ms for up to 500ms before giving up on the vote
-  - retry the payload timeliness vote at the attestation deadline when an early, event-triggered attempt fails before signing, such as when the payload attestation data beacon nodes disagree
-  - log and count a payload timeliness vote failure before signing only on the deadline attempt, and trace every payload attestation data request and attempt with its error
-  - report missing payload attestation data from the first and majority strategies when a beacon node has no data yet, including below the majority threshold and when the strategy times out, so the payload attester retries it
-  - obtain payload attestation data from a dedicated multiclient (the 'simple' style), configurable with strategies.payloadattestationdata.beacon-node-addresses
-  - add first and majority payloadattestationdata strategies, selected with strategies.payloadattestationdata.style; the majority strategy breaks a tie in favour of the payload-present vote, rejects responses that disagree on the beacon block root, and proceeds with the responses received when the timeout fires rather than discarding them
-  - default strategies.payloadattestationdata.timeout to 1s, tighter than the global timeout because payload attestation data is due 75% of the way through the slot; the per-style timeouts and beacon-node-addresses inherit from it
-  - resolve Gloas P2P and direct-builder policy from version 2 execution configuration, sign slot-bound direct-builder authorization, and send the same non-nil BuilderConfig to each beacon node's auction
-  - accept the beacon node's gloas auction result: sign and publish only the block for a builder-backed result, and continue to publish the execution payload envelope for a self-built one
-  - log value_known on a gloas proposal selection, so a best selection made when no valid ePBS response reported a value is visible
-  - add gloas proposal observability: per-provider and final selection logs, correlated request, provider, selection and publication spans, client and client_version fields from a node version query at startup, and the vouch_beaconblockproposal_process_gloas_selections_total metric
-  - add the vouch_proposerpreferences_provider_events_total metric, and count proposer preferences signing refused for an unavailable domain as domain_unavailable rather than sign_failed
-  - replace configured beacon node endpoints in log output, gloas proposal spans and first strategy errors with their beacon-N position; client and strategy operation metrics keep the endpoint label
-  - update go-eth2-client to a gloas pseudo-version
-  - satisfy the attgo struct field order and comment capitalisation rules across services and strategies
-  - update golang.org/x/net to v0.60.0 and build the Docker image with Go 1.26.9 to pick up HTTP/2, Range header and TLS denial-of-service fixes; building now requires Go 1.26
+  - add gloas proposal, payload attestation and proposer preferences metrics, logs and traces
+  - replace beacon node endpoints with their beacon-N position in logs and spans
+  - log beacon node client and version at startup
+  - stop logging raw execution configuration responses at trace level
+  - fix attester check of validator indices length being off by one
+  - skip unchanged logging.timestamp.format to avoid racing with active loggers
+  - name the key and bad value when blockrelay.fallback-gas-limit is invalid
+  - update go-eth2-client to v0.30.4, dynamic-ssz to v1.4.0 and other dependencies
+  - update golang.org/x/net to v0.62.0 and build with Go 1.26.11 for denial-of-service fixes (CVE-2026-78661, CVE-2026-97054)
 
 1.13.1:
   - initialise sync committee verification metrics to 0
