@@ -1,4 +1,4 @@
-1.14.0-beta.2:
+1.14.0-beta.1:
   - add gloas (ePBS) support
   - add gloas self-build beacon block proposal path: request an ePBS proposal with its payload, sign the beacon block and execution payload envelope, publish the block then the envelope
   - accept the beacon node's gloas auction result, signing and publishing only the block when a builder won
