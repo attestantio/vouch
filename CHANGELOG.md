@@ -16,7 +16,7 @@
   - submit payload attestation messages through the immediate, multinode and null submitters
   - create and submit gloas attestations and aggregates, preserving the payload vote and rejecting invalid gloas attestation indices
   - derive the controller duty deadlines from the chain specification, per duty slot, retaining the legacy timing before gloas
-  - deprecate and default to 0 controller.max-attestation-delay, controller.attestation-aggregation-delay, controller.max-sync-committee-message-delay and controller.sync-committee-aggregation-delay; they apply to pre-gloas slots only
+  - deprecate `controller.max-attestation-delay`, `controller.attestation-aggregation-delay`, `controller.max-sync-committee-message-delay`, and `controller.sync-committee-aggregation-delay`. Unset or `0` keeps the derived deadline. Nonzero values override it only for pre-Gloas slots.
   - validate those options at startup, refusing negative values, values with no unit and values past the end of the slot
   - wait from the gloas attestation deadline in static-delay multi-instance, and refuse to start when the deadline plus the attester delay passes the end of the slot or SLOT_DURATION_MS differs from SECONDS_PER_SLOT
   - add eth2client.custom-spec-support for beacon nodes using a non-mainnet preset
