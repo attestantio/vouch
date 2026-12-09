@@ -124,7 +124,7 @@ import (
 )
 
 // ReleaseVersion is the release version for the code.
-var ReleaseVersion = "1.14.0-beta.1"
+var ReleaseVersion = "1.14.0-beta.2"
 
 func main() {
 	exitCode := main2()
