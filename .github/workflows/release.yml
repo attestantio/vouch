@@ -80,6 +80,7 @@ jobs:
             ${{ env.BINARY }}-${{ env.RELEASE_VERSION }}-linux-arm64.tar.gz
             ${{ env.BINARY }}-${{ env.RELEASE_VERSION }}-linux-arm64.tar.gz.sha256
           if-no-files-found: error
+          overwrite: true
 
   # Build and pack the binaries for OSX.
   build_macos:
@@ -121,6 +122,7 @@ jobs:
             ${{ env.BINARY }}-${{ env.RELEASE_VERSION }}-darwin-amd64.tar.gz
             ${{ env.BINARY }}-${{ env.RELEASE_VERSION }}-darwin-amd64.tar.gz.sha256
           if-no-files-found: error
+          overwrite: true
 
   # Build and pack the binaries for Windows.
   build_windows:
@@ -165,6 +167,7 @@ jobs:
             ${{ env.BINARY }}-${{ env.RELEASE_VERSION }}-windows-exe.zip
             ${{ env.BINARY }}-${{ env.RELEASE_VERSION }}-windows-exe-zip.sha256
           if-no-files-found: error
+          overwrite: true
 
   draft_release:
     permissions:
@@ -187,6 +190,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           stem="${BINARY}-${RELEASE_VERSION}"
+          checksum_pattern=$'^[0-9A-Fa-f]{64}(\r?\n)?$'
           assets=()
           for archive in \
             "artifacts/release-linux/${stem}-linux-amd64.tar.gz" \
@@ -201,7 +205,12 @@ jobs:
               echo "Missing or invalid release files for $archive" >&2
               exit 1
             fi
-            expected=$(tr -d '\r\n' < "$checksum" | tr 'A-F' 'a-f')
+            # Keep line endings so a split digest cannot pass.
+            if IFS= read -r -d '' -n 67 expected < "$checksum" || ! [[ "$expected" =~ $checksum_pattern ]]; then
+              echo "Malformed checksum for $archive" >&2
+              exit 1
+            fi
+            expected=$(printf '%s' "$expected" | tr -d '\r\n' | tr 'A-F' 'a-f')
             actual=$(sha256sum -- "$archive")
             if [[ "$expected" != "${actual%% *}" ]]; then
               echo "Checksum mismatch for $archive" >&2
@@ -214,23 +223,14 @@ jobs:
             exit 1
           fi
 
-          if response=$(gh api --include "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" 2>/dev/null); then
+          release_tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq -- "$GITHUB_REF_NAME" <<< "$release_tags"; then
             echo "A release already exists for $GITHUB_REF_NAME" >&2
             exit 1
           fi
-          read -r protocol status _ <<< "$response"
-          if [[ "$protocol" != HTTP/* || "$status" != 404 ]]; then
-            echo "Could not verify release status for $GITHUB_REF_NAME" >&2
-            exit 1
-          fi
 
-          object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object | [.type, .sha] | @tsv')
-          read -r kind oid <<< "$object"
-          if [[ "$kind" == tag ]]; then
-            object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$oid" --jq '.object | [.type, .sha] | @tsv')
-            read -r kind oid <<< "$object"
-          fi
-          if [[ "$kind" != commit || "$oid" != "$GITHUB_SHA" ]]; then
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)
+          if [[ "$commit" != "$GITHUB_SHA" ]]; then
             echo "Release tag no longer points to the built commit" >&2
             exit 1
           fi
