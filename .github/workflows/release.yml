@@ -209,6 +209,7 @@ jobs:
               exit 1
             fi
             expected=$(printf '%s' "$expected" | tr -d '\r\n' | tr 'A-F' 'a-f')
+            # The build supplies both files. This detects transfer corruption, not build tampering.
             actual=$(sha256sum -- "$archive")
             if [[ "$expected" != "${actual%% *}" ]]; then
               echo "Checksum mismatch for $archive" >&2
