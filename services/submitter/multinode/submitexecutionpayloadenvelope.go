@@ -66,6 +66,7 @@ func (s *Service) SubmitExecutionPayloadEnvelope(ctx context.Context, opts *api.
 				remaining := len(s.executionPayloadEnvelopeSubmitters) - completed - 1
 				go func() {
 					for range remaining {
+						//nolint:errcheck // One node succeeded, so the others' results are not needed.
 						<-results
 					}
 					cancel()
