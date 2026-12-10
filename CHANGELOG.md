@@ -2,7 +2,7 @@
   - add gloas (ePBS) support
   - add gloas self-build beacon block proposal path: request an ePBS proposal with its payload, sign the beacon block and execution payload envelope, publish the block then the envelope
   - accept the beacon node's gloas auction result, signing and publishing only the block when a builder won
-  - support ePBS proposals in the simple, first and best beaconblockproposal strategies; simple continues to use the multiclient, and Vouch does not probe beacon nodes for ePBS proposal support at startup
+  - support ePBS proposals in the simple, first and best beaconblockproposal strategies; simple continues to use the multiclient. At startup Vouch checks the Go client interface, not the beacon node's ePBS proposal endpoint
   - skip the relay auction under gloas and warn that relay settings are ignored
   - resolve gloas P2P and direct-builder policy from version 2 execution configuration (epbs_builder_config), signing slot-bound direct-builder authorizations
   - add builderconfig.fallback-min-bid and builderconfig.fallback-builder-boost-factor, used when the execution configuration does not supply them
