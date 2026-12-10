@@ -69,7 +69,6 @@ jobs:
           tar zcf "$archive" "$BINARY"
           sha256sum "$archive" | sed -e 's/ .*//' > "$archive.sha256"
 
-
       - name: Save Linux release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -157,7 +156,6 @@ jobs:
           zip --junk-paths "$archive" "${env:BINARY}.exe"
           $FileHash=(certutil -hashfile "$archive" SHA256 | findstr /v hash | findstr /v SHA).replace(" ", "")
           echo "$FileHash" > "$checksum"
-
 
       - name: Save Windows release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
