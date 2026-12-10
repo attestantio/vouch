@@ -16,12 +16,13 @@ jobs:
     steps:
       - id: release_version
         run: |
-          RELEASE_VERSION=$(echo ${{ github.ref_name }} | sed -e 's/^[vt]//')
-          echo "release_version=${RELEASE_VERSION}" >> $GITHUB_OUTPUT
+          if ! [[ "$GITHUB_REF_NAME" =~ ^[vt][A-Za-z0-9._+-]+$ ]]; then
+            echo "Release tag must start with v or t and use filename-safe characters" >&2
+            exit 1
+          fi
+          printf 'release_version=%s\n' "${GITHUB_REF_NAME:1}" >> "$GITHUB_OUTPUT"
       - id: binary
-        run: |
-          BINARY=$(basename ${{ github.repository }})
-          echo "binary=${BINARY}" >> $GITHUB_OUTPUT
+        run: printf 'binary=%s\n' "${GITHUB_REPOSITORY##*/}" >> "$GITHUB_OUTPUT"
 
   # Create a github release to hold the assets once built.
   create_release:
@@ -46,6 +47,9 @@ jobs:
       contents: write
     runs-on: ubuntu-22.04
     needs: [create_release, env_vars]
+    env:
+      BINARY: ${{ needs.env_vars.outputs.binary }}
+      RELEASE_VERSION: ${{ needs.env_vars.outputs.release_version }}
     steps:
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -56,9 +60,6 @@ jobs:
       - name: Check out repository into the Go module directory
         uses: actions/checkout@v6
 
-      - name: Select correct tag
-        run: git checkout ${{ github.ref_name }}
-
       - name: Fetch repository dependencies
         run: go get -v -t ./...
 
@@ -68,9 +69,10 @@ jobs:
           sudo apt-mark hold grub-efi-amd64-signed grub-efi-amd64-bin
           sudo apt-get update
           sudo apt-get upgrade
-          go build -tags osusergo,netgo -v -ldflags="-X github.com/${{ github.repository }}/cmd.ReleaseVersion=${{ needs.env_vars.outputs.release_version }} -extldflags -static"
-          tar zcf ${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-linux-amd64.tar.gz ${{ needs.env_vars.outputs.binary }}
-          sha256sum ${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-linux-amd64.tar.gz | sed -e 's/ .*//' >${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-linux-amd64.tar.gz.sha256
+          go build -tags osusergo,netgo -v -ldflags="-X github.com/${GITHUB_REPOSITORY}/cmd.ReleaseVersion=${RELEASE_VERSION} -extldflags -static"
+          archive="${BINARY}-${RELEASE_VERSION}-linux-amd64.tar.gz"
+          tar zcf "$archive" "$BINARY"
+          sha256sum "$archive" | sed -e 's/ .*//' > "$archive.sha256"
       - name: Upload binary
         uses: actions/upload-release-asset@v1
         env:
@@ -94,9 +96,10 @@ jobs:
       - name: Cross compile (ARM64)
         run: |
           sudo apt install -y gcc-aarch64-linux-gnu libstdc++-11-pic-arm64-cross
-          CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc GOOS=linux GOARCH=arm64 go build -tags osusergo,netgo -v -ldflags="-X github.com/${{ github.repository }}/cmd.ReleaseVersion=${{ needs.env_vars.outputs.release_version }} -extldflags -static"
-          tar zcf ${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-linux-arm64.tar.gz ${{ needs.env_vars.outputs.binary }}
-          sha256sum ${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-linux-arm64.tar.gz | sed -e 's/ .*//' >${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-linux-arm64.tar.gz.sha256
+          CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc GOOS=linux GOARCH=arm64 go build -tags osusergo,netgo -v -ldflags="-X github.com/${GITHUB_REPOSITORY}/cmd.ReleaseVersion=${RELEASE_VERSION} -extldflags -static"
+          archive="${BINARY}-${RELEASE_VERSION}-linux-arm64.tar.gz"
+          tar zcf "$archive" "$BINARY"
+          sha256sum "$archive" | sed -e 's/ .*//' > "$archive.sha256"
 
       - name: Upload binary (ARM64)
         uses: actions/upload-release-asset@v1
@@ -124,6 +127,9 @@ jobs:
       contents: write
     runs-on: macos-latest
     needs: [create_release, env_vars]
+    env:
+      BINARY: ${{ needs.env_vars.outputs.binary }}
+      RELEASE_VERSION: ${{ needs.env_vars.outputs.release_version }}
     steps:
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -134,18 +140,16 @@ jobs:
       - name: Check out repository into the Go module directory
         uses: actions/checkout@v6
 
-      - name: Select correct tag
-        run: git checkout ${{ github.ref_name }}
-
       - name: Fetch repository dependencies
         run: go get -v -t ./...
 
       - name: Compile
         run: |
-          go build -tags osusergo,netgo -v -ldflags="-X github.com/${{ github.repository }}/cmd.ReleaseVersion=${{ needs.env_vars.outputs.release_version }}"
-          tar zcf ${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-darwin-amd64.tar.gz ${{ needs.env_vars.outputs.binary }}
+          go build -tags osusergo,netgo -v -ldflags="-X github.com/${GITHUB_REPOSITORY}/cmd.ReleaseVersion=${RELEASE_VERSION}"
+          archive="${BINARY}-${RELEASE_VERSION}-darwin-amd64.tar.gz"
+          tar zcf "$archive" "$BINARY"
           brew install coreutils
-          sha256sum ${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-darwin-amd64.tar.gz | sed -e 's/ .*//' >${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-darwin-amd64.tar.gz.sha256
+          sha256sum "$archive" | sed -e 's/ .*//' > "$archive.sha256"
       - name: Upload binary
         uses: actions/upload-release-asset@v1
         env:
@@ -172,6 +176,9 @@ jobs:
       contents: write
     runs-on: windows-latest
     needs: [create_release, env_vars]
+    env:
+      BINARY: ${{ needs.env_vars.outputs.binary }}
+      RELEASE_VERSION: ${{ needs.env_vars.outputs.release_version }}
     steps:
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -182,19 +189,18 @@ jobs:
       - name: Check out repository into the Go module directory
         uses: actions/checkout@v6
 
-      - name: Select correct tag
-        run: git checkout ${{ github.ref_name }}
-
       - name: Fetch repository dependencies
         run: go get -v -t ./...
 
       - name: Compile
         run: |
-          go build -v -ldflags="-X github.com/${{ github.repository }}/cmd.ReleaseVersion=${{ needs.env_vars.outputs.release_version }} -extldflags -static"
+          go build -v -ldflags="-X github.com/${env:GITHUB_REPOSITORY}/cmd.ReleaseVersion=${env:RELEASE_VERSION} -extldflags -static"
           choco install zip
-          zip --junk-paths ${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-windows-exe.zip ${{ needs.env_vars.outputs.binary }}.exe
-          $FileHash=(certutil -hashfile ${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-windows-exe.zip SHA256 | findstr /v hash | findstr /v SHA).replace(" ", "")
-          echo "$FileHash" > ${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-windows-exe-zip.sha256
+          $archive = "${env:BINARY}-${env:RELEASE_VERSION}-windows-exe.zip"
+          $checksum = "${env:BINARY}-${env:RELEASE_VERSION}-windows-exe-zip.sha256"
+          zip --junk-paths "$archive" "${env:BINARY}.exe"
+          $FileHash=(certutil -hashfile "$archive" SHA256 | findstr /v hash | findstr /v SHA).replace(" ", "")
+          echo "$FileHash" > "$checksum"
 
       - name: Upload binary
         uses: actions/upload-release-asset@v1
