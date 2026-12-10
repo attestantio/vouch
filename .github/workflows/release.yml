@@ -162,7 +162,7 @@ jobs:
         run: |
           go build -tags osusergo,netgo -v -ldflags="-X github.com/${GITHUB_REPOSITORY}/cmd.ReleaseVersion=${RELEASE_VERSION}"
           archive="${BINARY}-${RELEASE_VERSION}-darwin-amd64.tar.gz"
-          tar zcf "$archive" "$BINARY"
+          COPYFILE_DISABLE=1 tar zcf "$archive" "$BINARY"
           brew install coreutils
           sha256sum "$archive" | sed -e 's/ .*//' > "$archive.sha256"
 
@@ -302,8 +302,8 @@ jobs:
                 listing=$(unzip -Z -l "$archive")
               else
                 member="$BINARY"
-                names=$(tar -tzf "$archive")
-                listing=$(tar -tvzf "$archive")
+                names=$(tar --ignore-zeros -tzf "$archive")
+                listing=$(tar --ignore-zeros -tvzf "$archive")
               fi
               if [[ "$names" != "$member" ]] || ! grep -q '^-' <<< "$listing"; then
                 echo "Expected exactly one regular $member in $archive" >&2
