@@ -6,6 +6,8 @@ on:
       - 'v*'
       - 't*'
 
+permissions: {}
+
 jobs:
   # Set variables that will be available to all builds.
   env_vars:
@@ -24,29 +26,12 @@ jobs:
       - id: binary
         run: printf 'binary=%s\n' "${GITHUB_REPOSITORY##*/}" >> "$GITHUB_OUTPUT"
 
-  # Create a github release to hold the assets once built.
-  create_release:
-    permissions:
-      contents: write
-    runs-on: ubuntu-22.04
-    needs: env_vars
-    outputs:
-      upload_url: ${{ steps.release_action.outputs.upload_url }}
-    steps:
-      - name: Create Release
-        id: release_action
-        uses: ncipollo/release-action@v1
-        with:
-          name: Release ${{ needs.env_vars.outputs.release_version }}
-          draft: true
-          prerelease: false
-
   # Build and pack the binaries for linux.
   build_linux:
     permissions:
-      contents: write
+      contents: read
     runs-on: ubuntu-22.04
-    needs: [create_release, env_vars]
+    needs: env_vars
     env:
       BINARY: ${{ needs.env_vars.outputs.binary }}
       RELEASE_VERSION: ${{ needs.env_vars.outputs.release_version }}
@@ -59,6 +44,8 @@ jobs:
 
       - name: Check out repository into the Go module directory
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Fetch repository dependencies
         run: go get -v -t ./...
@@ -73,25 +60,6 @@ jobs:
           archive="${BINARY}-${RELEASE_VERSION}-linux-amd64.tar.gz"
           tar zcf "$archive" "$BINARY"
           sha256sum "$archive" | sed -e 's/ .*//' > "$archive.sha256"
-      - name: Upload binary
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        with:
-          upload_url: ${{ needs.create_release.outputs.upload_url }}
-          asset_path: ./${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-linux-amd64.tar.gz
-          asset_name: ${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-linux-amd64.tar.gz
-          asset_content_type: application/octet-stream
-
-      - name: Upload hash
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        with:
-          upload_url: ${{ needs.create_release.outputs.upload_url }}
-          asset_path: ./${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-linux-amd64.tar.gz.sha256
-          asset_name: ${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-linux-amd64.tar.gz.sha256
-          asset_content_type: text/plain
 
       - name: Cross compile (ARM64)
         run: |
@@ -101,32 +69,24 @@ jobs:
           tar zcf "$archive" "$BINARY"
           sha256sum "$archive" | sed -e 's/ .*//' > "$archive.sha256"
 
-      - name: Upload binary (ARM64)
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        with:
-          upload_url: ${{ needs.create_release.outputs.upload_url }}
-          asset_path: ./${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-linux-arm64.tar.gz
-          asset_name: ${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-linux-arm64.tar.gz
-          asset_content_type: application/octet-stream
 
-      - name: Upload hash (ARM64)
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - name: Save Linux release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          upload_url: ${{ needs.create_release.outputs.upload_url }}
-          asset_path: ./${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-linux-arm64.tar.gz.sha256
-          asset_name: ${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-linux-arm64.tar.gz.sha256
-          asset_content_type: text/plain
+          name: release-linux
+          path: |
+            ${{ env.BINARY }}-${{ env.RELEASE_VERSION }}-linux-amd64.tar.gz
+            ${{ env.BINARY }}-${{ env.RELEASE_VERSION }}-linux-amd64.tar.gz.sha256
+            ${{ env.BINARY }}-${{ env.RELEASE_VERSION }}-linux-arm64.tar.gz
+            ${{ env.BINARY }}-${{ env.RELEASE_VERSION }}-linux-arm64.tar.gz.sha256
+          if-no-files-found: error
 
   # Build and pack the binaries for OSX.
   build_macos:
     permissions:
-      contents: write
+      contents: read
     runs-on: macos-latest
-    needs: [create_release, env_vars]
+    needs: env_vars
     env:
       BINARY: ${{ needs.env_vars.outputs.binary }}
       RELEASE_VERSION: ${{ needs.env_vars.outputs.release_version }}
@@ -139,6 +99,8 @@ jobs:
 
       - name: Check out repository into the Go module directory
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Fetch repository dependencies
         run: go get -v -t ./...
@@ -150,32 +112,22 @@ jobs:
           tar zcf "$archive" "$BINARY"
           brew install coreutils
           sha256sum "$archive" | sed -e 's/ .*//' > "$archive.sha256"
-      - name: Upload binary
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        with:
-          upload_url: ${{ needs.create_release.outputs.upload_url }}
-          asset_path: ./${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-darwin-amd64.tar.gz
-          asset_name: ${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-darwin-amd64.tar.gz
-          asset_content_type: application/octet-stream
 
-      - name: Upload hash
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - name: Save macOS release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          upload_url: ${{ needs.create_release.outputs.upload_url }}
-          asset_path: ./${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-darwin-amd64.tar.gz.sha256
-          asset_name: ${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-darwin-amd64.tar.gz.sha256
-          asset_content_type: text/plain
+          name: release-macos
+          path: |
+            ${{ env.BINARY }}-${{ env.RELEASE_VERSION }}-darwin-amd64.tar.gz
+            ${{ env.BINARY }}-${{ env.RELEASE_VERSION }}-darwin-amd64.tar.gz.sha256
+          if-no-files-found: error
 
   # Build and pack the binaries for Windows.
   build_windows:
     permissions:
-      contents: write
+      contents: read
     runs-on: windows-latest
-    needs: [create_release, env_vars]
+    needs: env_vars
     env:
       BINARY: ${{ needs.env_vars.outputs.binary }}
       RELEASE_VERSION: ${{ needs.env_vars.outputs.release_version }}
@@ -188,6 +140,8 @@ jobs:
 
       - name: Check out repository into the Go module directory
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Fetch repository dependencies
         run: go get -v -t ./...
@@ -202,22 +156,83 @@ jobs:
           $FileHash=(certutil -hashfile "$archive" SHA256 | findstr /v hash | findstr /v SHA).replace(" ", "")
           echo "$FileHash" > "$checksum"
 
-      - name: Upload binary
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        with:
-          upload_url: ${{ needs.create_release.outputs.upload_url }}
-          asset_path: ./${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-windows-exe.zip
-          asset_name: ${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-windows-exe.zip
-          asset_content_type: application/octet-stream
 
-      - name: Upload hash
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - name: Save Windows release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          upload_url: ${{ needs.create_release.outputs.upload_url }}
-          asset_path: ./${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-windows-exe-zip.sha256
-          asset_name: ${{ needs.env_vars.outputs.binary }}-${{ needs.env_vars.outputs.release_version }}-windows-exe-zip.sha256
-          asset_content_type: text/plain
+          name: release-windows
+          path: |
+            ${{ env.BINARY }}-${{ env.RELEASE_VERSION }}-windows-exe.zip
+            ${{ env.BINARY }}-${{ env.RELEASE_VERSION }}-windows-exe-zip.sha256
+          if-no-files-found: error
+
+  draft_release:
+    permissions:
+      contents: write
+    runs-on: ubuntu-22.04
+    needs: [env_vars, build_linux, build_macos, build_windows]
+    env:
+      BINARY: ${{ needs.env_vars.outputs.binary }}
+      RELEASE_VERSION: ${{ needs.env_vars.outputs.release_version }}
+    steps:
+      - name: Download release files from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: artifacts
+
+      - name: Verify files and create draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          stem="${BINARY}-${RELEASE_VERSION}"
+          assets=()
+          for archive in \
+            "artifacts/release-linux/${stem}-linux-amd64.tar.gz" \
+            "artifacts/release-linux/${stem}-linux-arm64.tar.gz" \
+            "artifacts/release-macos/${stem}-darwin-amd64.tar.gz" \
+            "artifacts/release-windows/${stem}-windows-exe.zip"; do
+            checksum="$archive.sha256"
+            if [[ "$archive" == *.zip ]]; then
+              checksum="${archive%.zip}-zip.sha256"
+            fi
+            if [[ ! -f "$archive" || -L "$archive" || ! -f "$checksum" || -L "$checksum" ]]; then
+              echo "Missing or invalid release files for $archive" >&2
+              exit 1
+            fi
+            expected=$(tr -d '\r\n' < "$checksum" | tr 'A-F' 'a-f')
+            actual=$(sha256sum -- "$archive")
+            if [[ "$expected" != "${actual%% *}" ]]; then
+              echo "Checksum mismatch for $archive" >&2
+              exit 1
+            fi
+            assets+=("$archive" "$checksum")
+          done
+          if [[ $(find artifacts ! -type d | wc -l) -ne ${#assets[@]} ]]; then
+            echo "Unexpected files in the release artifacts" >&2
+            exit 1
+          fi
+
+          if response=$(gh api --include "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" 2>/dev/null); then
+            echo "A release already exists for $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          read -r protocol status _ <<< "$response"
+          if [[ "$protocol" != HTTP/* || "$status" != 404 ]]; then
+            echo "Could not verify release status for $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+
+          object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object | [.type, .sha] | @tsv')
+          read -r kind oid <<< "$object"
+          if [[ "$kind" == tag ]]; then
+            object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$oid" --jq '.object | [.type, .sha] | @tsv')
+            read -r kind oid <<< "$object"
+          fi
+          if [[ "$kind" != commit || "$oid" != "$GITHUB_SHA" ]]; then
+            echo "Release tag no longer points to the built commit" >&2
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --draft --verify-tag --title "Release $RELEASE_VERSION" -- "${assets[@]}"
