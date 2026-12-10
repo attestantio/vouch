@@ -107,7 +107,7 @@ jobs:
           # Do not attempt to upgrade grub, as it errors on github (24th Feb 2023)
           sudo apt-mark hold grub-efi-amd64-signed grub-efi-amd64-bin
           sudo apt-get update
-          sudo apt-get upgrade
+          sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -y
           go build -tags osusergo,netgo -v -ldflags="-X github.com/${GITHUB_REPOSITORY}/cmd.ReleaseVersion=${RELEASE_VERSION} -extldflags -static"
           archive="${BINARY}-${RELEASE_VERSION}-linux-amd64.tar.gz"
           tar zcf "$archive" "$BINARY"
@@ -226,6 +226,9 @@ jobs:
       contents: write
     runs-on: ubuntu-22.04
     needs: [env_vars, build_linux, build_macos, build_windows]
+    concurrency:
+      group: release-draft-${{ needs.env_vars.outputs.release_tag }}
+      cancel-in-progress: false
     env:
       BINARY: ${{ needs.env_vars.outputs.binary }}
       RELEASE_VERSION: ${{ needs.env_vars.outputs.release_version }}
@@ -291,11 +294,25 @@ jobs:
                 *-linux-arm64.tar.gz) pattern='^ELF 64-bit .*aarch64([, ]|$)' ;;
                 *-darwin-amd64.tar.gz) pattern='^Mach-O 64-bit .*x86_64([, ]|$)' ;;
                 *-windows-exe.zip) pattern='^PE32\+ executable .*x86-64([, ]|$)' ;;
+                *) echo "Unexpected archive name: $archive" >&2; exit 1 ;;
               esac
               if [[ "$archive" == *.zip ]]; then
-                unzip -p "$archive" "$BINARY.exe" > "$executable"
+                member="$BINARY.exe"
+                names=$(unzip -Z -1 "$archive")
+                listing=$(unzip -Z -l "$archive")
               else
-                tar -xOzf "$archive" "$BINARY" > "$executable"
+                member="$BINARY"
+                names=$(tar -tzf "$archive")
+                listing=$(tar -tvzf "$archive")
+              fi
+              if [[ "$names" != "$member" ]] || ! grep -q '^-' <<< "$listing"; then
+                echo "Expected exactly one regular $member in $archive" >&2
+                exit 1
+              fi
+              if [[ "$archive" == *.zip ]]; then
+                unzip -p "$archive" "$member" > "$executable"
+              else
+                tar -xOzf "$archive" "$member" > "$executable"
               fi
               if ! [[ $(file -b "$executable") =~ $pattern ]]; then
                 echo "Unexpected executable architecture in $archive" >&2
