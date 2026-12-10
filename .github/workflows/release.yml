@@ -205,7 +205,7 @@ jobs:
               echo "Missing or invalid release files for $archive" >&2
               exit 1
             fi
-            # Keep line endings so a split digest cannot pass.
+            # A valid record has at most 66 characters; read succeeds at 67 or a NUL.
             if IFS= read -r -d '' -n 67 expected < "$checksum" || ! [[ "$expected" =~ $checksum_pattern ]]; then
               echo "Malformed checksum for $archive" >&2
               exit 1
@@ -226,6 +226,9 @@ jobs:
           release_tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
           if grep -Fxq -- "$GITHUB_REF_NAME" <<< "$release_tags"; then
             echo "A release already exists for $GITHUB_REF_NAME" >&2
+            exit 1
+          elif [[ "$?" != 1 ]]; then
+            echo "Could not check existing releases for $GITHUB_REF_NAME" >&2
             exit 1
           fi
 
