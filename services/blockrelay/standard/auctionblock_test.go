@@ -14,7 +14,6 @@
 package standard_test
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,10 +39,12 @@ import (
 
 const fetchJobName = "Fetch relay execution configuration"
 
-// TestAuctionBlockFailureDoesNotBlockRefresh proves that an auction failing on its proposer
-// configuration leaves the execution configuration refresh able to run.
-func TestAuctionBlockFailureDoesNotBlockRefresh(t *testing.T) {
-	ctx := context.Background()
+// TestAuctionBlockProposerConfigurationFailure shows that an auction fails with the reason if it cannot obtain the
+// proposer configuration.  That the failure leaves the configuration free for the refresh that follows is shown
+// where the configuration is held, by TestProposerConfigReleasesTheConfiguration in the execution configuration
+// service: a refresh that is held up cannot be waited for without a goroutine that stays if it is.
+func TestAuctionBlockProposerConfigurationFailure(t *testing.T) {
+	ctx := testContext(t)
 
 	chainTime, err := standardchaintime.New(ctx,
 		standardchaintime.WithLogLevel(zerolog.Disabled),
@@ -63,13 +64,12 @@ func TestAuctionBlockFailureDoesNotBlockRefresh(t *testing.T) {
 	config := fmt.Sprintf(`{"version":2,"proposers":[{"proposer":"0x%s"}]}`, strings.Repeat("00", 48))
 	require.NoError(t, os.WriteFile(configFile, []byte(config), 0o600))
 
-	recorder := newRecordingScheduler()
 	s, err := standard.New(ctx,
 		standard.WithLogLevel(zerolog.Disabled),
 		standard.WithMonitor(nullmetrics.New()),
 		standard.WithMajordomo(majordomoSvc),
-		standard.WithScheduler(recorder),
-		standard.WithListenAddress("localhost:13541"),
+		standard.WithScheduler(newRecordingScheduler()),
+		standard.WithListenAddress(freeListenAddress(t)),
 		standard.WithChainTime(chainTime),
 		standard.WithConfigURL(fmt.Sprintf("file://%s", configFile)),
 		standard.WithFallbackFeeRecipient(bellatrix.ExecutionAddress{0x01}),
@@ -85,25 +85,12 @@ func TestAuctionBlockFailureDoesNotBlockRefresh(t *testing.T) {
 
 	_, err = s.AuctionBlock(ctx, 1, phase0.Hash32{}, phase0.BLSPubKey{})
 	require.EqualError(t, err, "failed to obtain proposer configuration: proposer config without either account or validator; cannot apply")
-
-	refresh := recorder.job(fetchJobName)
-	require.NotNil(t, refresh)
-	done := make(chan struct{})
-	go func() {
-		refresh(ctx)
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		require.Fail(t, "the execution configuration refresh is blocked")
-	}
 }
 
 // TestSubmitValidatorRegistrationsDuringRefresh submits validator registrations while the execution
 // configuration refreshes.  It is a data race test, so it asserts through the race detector.
 func TestSubmitValidatorRegistrationsDuringRefresh(t *testing.T) {
-	ctx := context.Background()
+	ctx := testContext(t)
 
 	chainTime, err := standardchaintime.New(ctx,
 		standardchaintime.WithLogLevel(zerolog.Disabled),
@@ -126,7 +113,7 @@ func TestSubmitValidatorRegistrationsDuringRefresh(t *testing.T) {
 		standard.WithMonitor(nullmetrics.New()),
 		standard.WithMajordomo(majordomoSvc),
 		standard.WithScheduler(recorder),
-		standard.WithListenAddress("localhost:13542"),
+		standard.WithListenAddress(freeListenAddress(t)),
 		standard.WithChainTime(chainTime),
 		standard.WithConfigURL(fmt.Sprintf("file://%s", configFile)),
 		standard.WithFallbackFeeRecipient(bellatrix.ExecutionAddress{0x01}),

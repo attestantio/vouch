@@ -35,15 +35,10 @@ import (
 	standardchaintime "github.com/attestantio/vouch/services/chaintime/standard"
 	nullmetrics "github.com/attestantio/vouch/services/metrics/null"
 	mocksigner "github.com/attestantio/vouch/services/signer/mock"
+	"github.com/attestantio/vouch/testutil"
 	"github.com/attestantio/vouch/util"
 	"github.com/rs/zerolog"
-	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
-	e2types "github.com/wealdtech/go-eth2-types/v2"
-	keystorev4 "github.com/wealdtech/go-eth2-wallet-encryptor-keystorev4"
-	nd "github.com/wealdtech/go-eth2-wallet-nd/v2"
-	scratch "github.com/wealdtech/go-eth2-wallet-store-scratch"
-	e2wtypes "github.com/wealdtech/go-eth2-wallet-types/v2"
 	fileconfidant "github.com/wealdtech/go-majordomo/confidants/file"
 	standardmajordomo "github.com/wealdtech/go-majordomo/standard"
 )
@@ -65,15 +60,13 @@ func (p *gloasSpecProvider) Spec(ctx context.Context, opts *api.SpecOpts) (*api.
 }
 
 // TestStopsFetchingAtGloasFork shows that the block relay takes its execution configuration only before the
-// Gloas fork.  The chain is at epoch 0.
+// Gloas fork.  The chain is at epoch 0, which the test sets, so that the outcome does not depend on the time.
 func TestStopsFetchingAtGloasFork(t *testing.T) {
-	ctx := context.Background()
-
-	majordomoSvc, err := standardmajordomo.New(ctx)
+	majordomoSvc, err := standardmajordomo.New(context.Background())
 	require.NoError(t, err)
-	fileConfidant, err := fileconfidant.New(ctx)
+	fileConfidant, err := fileconfidant.New(context.Background())
 	require.NoError(t, err)
-	require.NoError(t, majordomoSvc.RegisterConfidant(ctx, fileConfidant))
+	require.NoError(t, majordomoSvc.RegisterConfidant(context.Background(), fileConfidant))
 	configFile := filepath.Join(t.TempDir(), "config.json")
 	require.NoError(t, os.WriteFile(configFile, []byte(`{"version":2,"fee_recipient":"0x2200000000000000000000000000000000000000"}`), 0o600))
 
@@ -88,18 +81,20 @@ func TestStopsFetchingAtGloasFork(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			chainTime, err := standardchaintime.New(ctx,
+			ctx := testContext(t)
+			standardChainTime, err := standardchaintime.New(ctx,
 				standardchaintime.WithLogLevel(zerolog.Disabled),
-				standardchaintime.WithGenesisProvider(mock.NewGenesisProvider(time.Now())),
+				standardchaintime.WithGenesisProvider(mock.NewGenesisProvider(time.Unix(0, 0))),
 				standardchaintime.WithSpecProvider(&gloasSpecProvider{SpecProvider: mock.NewSpecProvider(), epoch: test.forkEpoch}),
 			)
 			require.NoError(t, err)
+			chainTime := &steppedChainTime{Service: standardChainTime}
 			s, err := standard.New(ctx,
 				standard.WithLogLevel(zerolog.Disabled),
 				standard.WithMonitor(nullmetrics.New()),
 				standard.WithMajordomo(majordomoSvc),
 				standard.WithScheduler(newRecordingScheduler()),
-				standard.WithListenAddress("localhost:13543"),
+				standard.WithListenAddress(freeListenAddress(t)),
 				standard.WithChainTime(chainTime),
 				standard.WithConfigURL(fmt.Sprintf("file://%s", configFile)),
 				standard.WithFallbackFeeRecipient(bellatrix.ExecutionAddress{0x01}),
@@ -132,41 +127,32 @@ func (c *steppedChainTime) CurrentEpoch() phase0.Epoch { return phase0.Epoch(c.e
 // by registering validators while the fork lies ahead and not once the chain reaches it.  The execution
 // configuration is loaded before the fork, so it is the fork epoch alone that stops the registrations.
 func TestRegistrationsFollowTheGloasForkOfTheChain(t *testing.T) {
-	ctx := context.Background()
+	majordomoSvc, err := standardmajordomo.New(context.Background())
+	require.NoError(t, err)
+	fileConfidant, err := fileconfidant.New(context.Background())
+	require.NoError(t, err)
+	require.NoError(t, majordomoSvc.RegisterConfidant(context.Background(), fileConfidant))
 
-	majordomoSvc, err := standardmajordomo.New(ctx)
+	accounts, err := testutil.CreateTestWalletAndAccounts([]phase0.ValidatorIndex{1}, testutil.TestAccountKey)
 	require.NoError(t, err)
-	fileConfidant, err := fileconfidant.New(ctx)
-	require.NoError(t, err)
-	require.NoError(t, majordomoSvc.RegisterConfidant(ctx, fileConfidant))
-
-	require.NoError(t, e2types.InitBLS())
-	wallet, err := nd.CreateWallet(ctx, "Test wallet", scratch.New(), keystorev4.New())
-	require.NoError(t, err)
-	require.NoError(t, wallet.(e2wtypes.WalletLocker).Unlock(ctx, nil))
-	key, err := e2types.GenerateBLSPrivateKey()
-	require.NoError(t, err)
-	account, err := wallet.(e2wtypes.WalletAccountImporter).ImportAccount(ctx, "Interop 0", key.Marshal(), []byte("pass"))
-	require.NoError(t, err)
-
-	// The relay client takes its timeout from the configuration, which Vouch fills with defaults when it starts.
-	viper.Reset()
-	util.SetBuilderClientTimeoutDefaults()
-	t.Cleanup(viper.Reset)
 
 	tests := []struct {
 		name      string
 		forkEpoch uint64
-		address   string
 		// registered is true for each epoch, from epoch 0, in which a registration goes out.
 		registered []bool
 	}{
-		{name: "ForkAhead", forkEpoch: 2, address: "localhost:13544", registered: []bool{true, true, false}},
-		{name: "ForkNextEpoch", forkEpoch: 1, address: "localhost:13545", registered: []bool{true, false, false}},
+		{name: "ForkAhead", forkEpoch: 2, registered: []bool{true, true, false}},
+		{name: "ForkNextEpoch", forkEpoch: 1, registered: []bool{true, false, false}},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			ctx := testContext(t)
+			// The relay client takes its timeout from the configuration, which Vouch fills with defaults when it starts.
+			testutil.IsolateViper(t)
+			util.SetBuilderClientTimeoutDefaults()
+
 			var relayRequests atomic.Int32
 			relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				relayRequests.Add(1)
@@ -178,7 +164,7 @@ func TestRegistrationsFollowTheGloasForkOfTheChain(t *testing.T) {
 
 			standardChainTime, err := standardchaintime.New(ctx,
 				standardchaintime.WithLogLevel(zerolog.Disabled),
-				standardchaintime.WithGenesisProvider(mock.NewGenesisProvider(time.Now())),
+				standardchaintime.WithGenesisProvider(mock.NewGenesisProvider(time.Unix(0, 0))),
 				standardchaintime.WithSpecProvider(&gloasSpecProvider{SpecProvider: mock.NewSpecProvider(), epoch: test.forkEpoch}),
 			)
 			require.NoError(t, err)
@@ -188,7 +174,7 @@ func TestRegistrationsFollowTheGloasForkOfTheChain(t *testing.T) {
 				standard.WithMonitor(nullmetrics.New()),
 				standard.WithMajordomo(majordomoSvc),
 				standard.WithScheduler(newRecordingScheduler()),
-				standard.WithListenAddress(test.address),
+				standard.WithListenAddress(freeListenAddress(t)),
 				standard.WithChainTime(chainTime),
 				standard.WithConfigURL(fmt.Sprintf("file://%s", configFile)),
 				standard.WithFallbackFeeRecipient(bellatrix.ExecutionAddress{0x01}),
@@ -208,7 +194,7 @@ func TestRegistrationsFollowTheGloasForkOfTheChain(t *testing.T) {
 				chainTime.epoch.Store(uint64(epoch))
 				requestedBefore := relayRequests.Load()
 
-				require.NoError(t, s.SubmitValidatorRegistrations(ctx, map[phase0.ValidatorIndex]e2wtypes.Account{1: account}))
+				require.NoError(t, s.SubmitValidatorRegistrations(ctx, accounts))
 
 				expected := requestedBefore
 				if registered {
