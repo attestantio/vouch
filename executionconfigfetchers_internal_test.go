@@ -24,14 +24,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/attestantio/go-block-relay/services/blockauctioneer"
+	eth2client "github.com/attestantio/go-eth2-client"
 	"github.com/attestantio/go-eth2-client/spec/bellatrix"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/attestantio/vouch/mock"
 	mockaccountmanager "github.com/attestantio/vouch/services/accountmanager/mock"
 	"github.com/attestantio/vouch/services/beaconblockproposer"
 	"github.com/attestantio/vouch/services/blockrelay"
+	"github.com/attestantio/vouch/services/chaintime"
 	standardchaintime "github.com/attestantio/vouch/services/chaintime/standard"
 	nullmetrics "github.com/attestantio/vouch/services/metrics/null"
+	standardproposalpreparer "github.com/attestantio/vouch/services/proposalpreparer/standard"
 	"github.com/attestantio/vouch/services/scheduler"
 	"github.com/attestantio/vouch/testing/logger"
 	"github.com/attestantio/vouch/util"
@@ -80,6 +84,193 @@ func TestExecutionConfigProviders(t *testing.T) {
 	}
 }
 
+// TestProposalPreparerParameters shows which provider of the execution configuration a proposal preparer is given
+// for what it prepares now: the block relay until the Gloas fork, and the builder configuration from it.
+func TestProposalPreparerParameters(t *testing.T) {
+	ctx := context.Background()
+	// A chain that is 500 epochs old.
+	chainTime := newTestChainTimeAt(t, time.Now().Add(-500*32*12*time.Second))
+	require.EqualValues(t, 500, chainTime.CurrentEpoch())
+
+	tests := []struct {
+		name          string
+		blockRelay    bool
+		builderConfig bool
+		forkEpoch     phase0.Epoch
+		// expected is the provider that is asked for the fee recipients.
+		expectBuilderConfig bool
+	}{
+		{name: "GloasNotScheduled", blockRelay: true, forkEpoch: chaintime.FarFutureEpoch},
+		{name: "ForkAhead", blockRelay: true, builderConfig: true, forkEpoch: 1000},
+		{name: "ForkAtThisEpoch", blockRelay: true, builderConfig: true, forkEpoch: 500, expectBuilderConfig: true},
+		{name: "ForkBehind", blockRelay: true, builderConfig: true, forkEpoch: 50, expectBuilderConfig: true},
+		{name: "StartedAfterFork", builderConfig: true, forkEpoch: 50, expectBuilderConfig: true},
+		{name: "ForkAtGenesis", builderConfig: true, forkEpoch: 0, expectBuilderConfig: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			config := &beaconblockproposer.ProposerConfig{FeeRecipient: addressOf(0x01)}
+			blockRelay := &stubProvider{config: config}
+			builderConfig := &stubProvider{config: config}
+			providers := &executionConfigProviders{gloasForkEpoch: test.forkEpoch}
+			if test.blockRelay {
+				providers.blockRelay = blockRelay
+			}
+			if test.builderConfig {
+				providers.builderConfig = builderConfig
+			}
+
+			accounts := mockaccountmanager.NewValidatingAccountsProvider()
+			accounts.AddAccount(1, newTestAccount(t))
+			preparer, err := standardproposalpreparer.New(ctx, append([]standardproposalpreparer.Parameter{
+				standardproposalpreparer.WithLogLevel(zerolog.Disabled),
+				standardproposalpreparer.WithMonitor(nullmetrics.New()),
+				standardproposalpreparer.WithChainTimeService(chainTime),
+				standardproposalpreparer.WithValidatingAccountsProvider(accounts),
+				standardproposalpreparer.WithProposalPreparationsSubmitters([]eth2client.ProposalPreparationsSubmitter{mock.NewProposalPreparationsSubmitter()}),
+			}, providers.proposalPreparerParameters()...)...)
+			require.NoError(t, err)
+
+			require.NoError(t, preparer.UpdatePreparations(ctx))
+
+			require.Equal(t, test.expectBuilderConfig, builderConfig.account != nil, "builder configuration asked")
+			require.Equal(t, !test.expectBuilderConfig, blockRelay.account != nil, "block relay asked")
+		})
+	}
+}
+
+// stubAuctioneer is a block auctioneer that does nothing.
+type stubAuctioneer struct {
+	blockauctioneer.BlockAuctioneer
+}
+
+// TestStartExecutionConfig shows what starts, and what Vouch is given, for each position of the Gloas fork.
+func TestStartExecutionConfig(t *testing.T) {
+	blockRelay := &stubProvider{}
+	builderConfig := &stubProvider{}
+	auctioneer := &stubAuctioneer{}
+	errBlockRelay := errors.New("block relay failed")
+	errBuilderConfig := errors.New("builder configuration failed")
+	sources := &executionConfigSources{blockRelay: blockRelaySource, builderConfig: inheritedBuilderConfigSource}
+
+	tests := []struct {
+		name     string
+		schedule gloasSchedule
+		sources  *executionConfigSources
+		// relayAuctioneer is false for a block relay that is only a source of configuration.
+		noAuctioneer     bool
+		blockRelayErr    error
+		builderConfigErr error
+		// started are the sources that the starters are given, in the order in which they are called.
+		started []*executionConfigSource
+		err     error
+		// The providers that Vouch is given.
+		hasBlockRelay    bool
+		hasBuilderConfig bool
+		hasAuctioneer    bool
+	}{
+		{
+			name:     "BeforeFork",
+			schedule: beforeFork,
+			sources:  sources,
+			started:  []*executionConfigSource{blockRelaySource, inheritedBuilderConfigSource},
+			// Both start, and the block relay is the auctioneer.
+			hasBlockRelay:    true,
+			hasBuilderConfig: true,
+			hasAuctioneer:    true,
+		},
+		{
+			name:          "GloasNotScheduled",
+			schedule:      notScheduled,
+			sources:       &executionConfigSources{blockRelay: blockRelaySource},
+			started:       []*executionConfigSource{blockRelaySource},
+			hasBlockRelay: true,
+			hasAuctioneer: true,
+		},
+		{
+			name:             "StartedAfterFork",
+			schedule:         afterFork,
+			sources:          &executionConfigSources{builderConfig: inheritedBuilderConfigSource},
+			started:          []*executionConfigSource{inheritedBuilderConfigSource},
+			hasBuilderConfig: true,
+		},
+		{
+			name:             "BlockRelayWithoutAuctioneer",
+			schedule:         beforeFork,
+			sources:          sources,
+			noAuctioneer:     true,
+			started:          []*executionConfigSource{blockRelaySource, inheritedBuilderConfigSource},
+			hasBlockRelay:    true,
+			hasBuilderConfig: true,
+		},
+		{
+			name:          "BlockRelayFails",
+			schedule:      beforeFork,
+			sources:       sources,
+			blockRelayErr: errBlockRelay,
+			started:       []*executionConfigSource{blockRelaySource},
+			err:           errBlockRelay,
+		},
+		{
+			name:             "BuilderConfigFails",
+			schedule:         beforeFork,
+			sources:          sources,
+			builderConfigErr: errBuilderConfig,
+			started:          []*executionConfigSource{blockRelaySource, inheritedBuilderConfigSource},
+			err:              errBuilderConfig,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var started []*executionConfigSource
+			providers, gotAuctioneer, err := startExecutionConfig(test.sources, test.schedule.forkEpoch,
+				func(source *executionConfigSource) (blockrelay.ExecutionConfigProvider, blockauctioneer.BlockAuctioneer, error) {
+					started = append(started, source)
+					if test.blockRelayErr != nil {
+						return nil, nil, test.blockRelayErr
+					}
+					if test.noAuctioneer {
+						return blockRelay, nil, nil
+					}
+
+					return blockRelay, auctioneer, nil
+				},
+				func(source *executionConfigSource) (blockrelay.ExecutionConfigProvider, error) {
+					started = append(started, source)
+					if test.builderConfigErr != nil {
+						return nil, test.builderConfigErr
+					}
+
+					return builderConfig, nil
+				},
+			)
+
+			require.Equal(t, test.started, started)
+			if test.err != nil {
+				require.ErrorIs(t, err, test.err)
+				require.Nil(t, providers)
+				require.True(t, gotAuctioneer == nil, "auctioneer given with an error")
+
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, test.schedule.forkEpoch, providers.gloasForkEpoch)
+			// The providers are compared as interfaces, so that a nil pointer in one is not mistaken for none.
+			require.Equal(t, test.hasBlockRelay, providers.blockRelay != nil, "block relay")
+			require.Equal(t, test.hasBuilderConfig, providers.builderConfig != nil, "builder configuration")
+			require.Equal(t, test.hasAuctioneer, gotAuctioneer != nil, "auctioneer")
+			if test.hasBlockRelay {
+				require.Same(t, blockRelay, providers.blockRelay)
+			}
+			if test.hasBuilderConfig {
+				require.Same(t, builderConfig, providers.builderConfig)
+			}
+		})
+	}
+}
+
 // fetchRecorder is a majordomo that answers every request for the execution configuration with the same one, and
 // keeps the keys that were asked for.
 type fetchRecorder struct {
@@ -115,9 +306,16 @@ func (s *jobRecorder) SchedulePeriodicJob(_ context.Context, _ string, name stri
 func newTestChainTime(t *testing.T) *standardchaintime.Service {
 	t.Helper()
 
+	return newTestChainTimeAt(t, time.Now())
+}
+
+// newTestChainTimeAt returns a chain time for a chain that has the given genesis time.
+func newTestChainTimeAt(t *testing.T, genesis time.Time) *standardchaintime.Service {
+	t.Helper()
+
 	chainTime, err := standardchaintime.New(context.Background(),
 		standardchaintime.WithLogLevel(zerolog.Disabled),
-		standardchaintime.WithGenesisProvider(mock.NewGenesisProvider(time.Now())),
+		standardchaintime.WithGenesisProvider(mock.NewGenesisProvider(genesis)),
 		standardchaintime.WithSpecProvider(mock.NewSpecProvider()),
 	)
 	require.NoError(t, err)
@@ -250,6 +448,45 @@ func TestStartExecutionConfigFetcherFailure(t *testing.T) {
 	}
 }
 
+// TestStartExecutionConfigFetchersFailure shows that the fetchers for the check of a proposer configuration say which
+// of them cannot start.
+func TestStartExecutionConfigFetchersFailure(t *testing.T) {
+	// Without a fee recipient a fetcher has no fallback.
+	withoutFallback := &executionConfigSource{fallbacks: beaconblockproposer.Fallbacks{GasLimit: 1}}
+
+	tests := []struct {
+		name    string
+		sources *executionConfigSources
+		err     string
+	}{
+		{
+			name:    "BlockRelay",
+			sources: &executionConfigSources{blockRelay: withoutFallback},
+			err:     "failed to start relay execution configuration: problem with parameters: no fallback fee recipient specified",
+		},
+		{
+			name:    "BuilderConfig",
+			sources: &executionConfigSources{blockRelay: blockRelaySource, builderConfig: withoutFallback},
+			err:     "failed to start builderconfig execution configuration: problem with parameters: no fallback fee recipient specified",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			providers, err := startExecutionConfigFetchers(context.Background(),
+				&fetchRecorder{config: `{"version":2}`},
+				nullmetrics.New(),
+				&jobRecorder{},
+				newTestChainTime(t),
+				mockaccountmanager.NewValidatingAccountsProvider(),
+				200,
+				test.sources)
+			require.EqualError(t, err, test.err)
+			require.Nil(t, providers)
+		})
+	}
+}
+
 // TestExecutionConfigSettingsToProposerConfigs shows what the settings of a Vouch that runs on both sides of the
 // Gloas fork give for a validator: the block relay and the builder configuration, each from a source of its own.
 func TestExecutionConfigSettingsToProposerConfigs(t *testing.T) {
@@ -341,18 +578,10 @@ builderconfig:
 			accounts := mockaccountmanager.NewValidatingAccountsProvider()
 			account := newTestAccount(t)
 			accounts.AddAccount(1, account)
-			chainTime := newTestChainTime(t)
-			var blockRelay, builderConfig blockrelay.ExecutionConfigProvider
-			if sources.blockRelay != nil {
-				blockRelay, err = startExecutionConfigFetcher(ctx, "relay", majordomo, nullmetrics.New(), &jobRecorder{}, chainTime, accounts, sources.blockRelay, false)
-				require.NoError(t, err)
-			}
-			if sources.builderConfig != nil {
-				builderConfig, err = startBuilderConfig(ctx, majordomo, nullmetrics.New(), &jobRecorder{}, chainTime, accounts, sources.builderConfig)
-				require.NoError(t, err)
-			}
+			providers, err := startExecutionConfigFetchers(ctx, majordomo, nullmetrics.New(), &jobRecorder{}, newTestChainTime(t), accounts, test.schedule.forkEpoch, sources)
+			require.NoError(t, err)
 
-			data, err := proposerConfigsJSON(ctx, account, util.ValidatorPubkey(account), blockRelay, builderConfig)
+			data, err := proposerConfigsJSON(ctx, account, util.ValidatorPubkey(account), providers.blockRelay, providers.builderConfig)
 			require.NoError(t, err)
 			require.Equal(t, test.expected, string(data))
 		})

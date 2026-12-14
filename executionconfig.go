@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/attestantio/go-block-relay/services/blockauctioneer"
 	"github.com/attestantio/go-eth2-client/spec/bellatrix"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/attestantio/vouch/services/accountmanager"
@@ -28,6 +29,7 @@ import (
 	"github.com/attestantio/vouch/services/chaintime"
 	standardexecutionconfig "github.com/attestantio/vouch/services/executionconfig/standard"
 	"github.com/attestantio/vouch/services/metrics"
+	standardproposalpreparer "github.com/attestantio/vouch/services/proposalpreparer/standard"
 	"github.com/attestantio/vouch/services/scheduler"
 	"github.com/attestantio/vouch/util"
 	"github.com/spf13/viper"
@@ -244,6 +246,52 @@ func (p *executionConfigProviders) beforeGloas() blockrelay.ExecutionConfigProvi
 	}
 
 	return p.builderConfig
+}
+
+// proposalPreparerParameters are the parameters of the proposal preparer that say where it takes the execution
+// configuration from: the block relay until the Gloas fork, and the builder configuration from it.
+func (p *executionConfigProviders) proposalPreparerParameters() []standardproposalpreparer.Parameter {
+	parameters := []standardproposalpreparer.Parameter{
+		standardproposalpreparer.WithExecutionConfigProvider(p.beforeGloas()),
+	}
+	if p.builderConfig != nil {
+		parameters = append(parameters,
+			standardproposalpreparer.WithGloasExecutionConfigProvider(p.builderConfig),
+			standardproposalpreparer.WithGloasForkEpoch(p.gloasForkEpoch),
+		)
+	}
+
+	return parameters
+}
+
+// startExecutionConfig starts what supplies the execution configuration, as far as the sources call for: the block
+// relay, which also gives the block auctioneer if it has one, and the builder configuration.
+func startExecutionConfig(sources *executionConfigSources,
+	gloasForkEpoch phase0.Epoch,
+	startRelay func(*executionConfigSource) (blockrelay.ExecutionConfigProvider, blockauctioneer.BlockAuctioneer, error),
+	startBuilder func(*executionConfigSource) (blockrelay.ExecutionConfigProvider, error),
+) (
+	*executionConfigProviders,
+	blockauctioneer.BlockAuctioneer,
+	error,
+) {
+	providers := &executionConfigProviders{gloasForkEpoch: gloasForkEpoch}
+	var auctioneer blockauctioneer.BlockAuctioneer
+	var err error
+	if sources.blockRelay != nil {
+		providers.blockRelay, auctioneer, err = startRelay(sources.blockRelay)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if sources.builderConfig != nil {
+		providers.builderConfig, err = startBuilder(sources.builderConfig)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	return providers, auctioneer, nil
 }
 
 // startBuilderConfig starts the fetcher of the execution configuration that applies from Gloas.

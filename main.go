@@ -476,21 +476,21 @@ func startServiceFamily(ctx context.Context,
 
 	// The block relay supplies the execution configuration until the Gloas fork, and does not run from it.
 	// The builder configuration supplies it from the fork.
-	executionConfig := &executionConfigProviders{gloasForkEpoch: schedule.forkEpoch}
-	var blockAuctioneer blockauctioneer.BlockAuctioneer
-	if sources.blockRelay != nil {
-		blockRelay, err := startBlockRelay(ctx, majordomo, monitor, eth2Client, schedulerSvc, chainTime, accountManager, signerSvc, cacheSvc, sources.blockRelay)
-		if err != nil {
-			return nil, err
-		}
-		executionConfig.blockRelay = blockRelay.(blockrelay.ExecutionConfigProvider)
-		blockAuctioneer = blockRelay.(blockauctioneer.BlockAuctioneer)
-	}
-	if sources.builderConfig != nil {
-		executionConfig.builderConfig, err = startBuilderConfig(ctx, majordomo, monitor, schedulerSvc, chainTime, accountManager, sources.builderConfig)
-		if err != nil {
-			return nil, err
-		}
+	executionConfig, blockAuctioneer, err := startExecutionConfig(sources, schedule.forkEpoch,
+		func(source *executionConfigSource) (blockrelay.ExecutionConfigProvider, blockauctioneer.BlockAuctioneer, error) {
+			blockRelay, err := startBlockRelay(ctx, majordomo, monitor, eth2Client, schedulerSvc, chainTime, accountManager, signerSvc, cacheSvc, source)
+			if err != nil {
+				return nil, nil, err
+			}
+
+			return blockRelay.(blockrelay.ExecutionConfigProvider), blockRelay.(blockauctioneer.BlockAuctioneer), nil
+		},
+		func(source *executionConfigSource) (blockrelay.ExecutionConfigProvider, error) {
+			return startBuilderConfig(ctx, majordomo, monitor, schedulerSvc, chainTime, accountManager, source)
+		},
+	)
+	if err != nil {
+		return nil, err
 	}
 
 	beaconBlockProposer, attesterSvc, attestationAggregator, beaconCommitteeSubscriber, err := startSigningServices(ctx,
@@ -730,20 +730,13 @@ func initProposalPreparer(ctx context.Context, monitor metrics.Service, chainTim
 
 	if bellatrixCapable {
 		log.Trace().Msg("Starting proposals preparer")
-		params := []standardproposalpreparer.Parameter{
+		params := append([]standardproposalpreparer.Parameter{
 			standardproposalpreparer.WithLogLevel(util.LogLevel("proposalspreparor")),
 			standardproposalpreparer.WithMonitor(monitor),
 			standardproposalpreparer.WithChainTimeService(chainTime),
 			standardproposalpreparer.WithValidatingAccountsProvider(accountManager.(accountmanager.ValidatingAccountsProvider)),
 			standardproposalpreparer.WithProposalPreparationsSubmitters(proposalPreparationsSubmitters),
-			standardproposalpreparer.WithExecutionConfigProvider(executionConfig.beforeGloas()),
-		}
-		if executionConfig.builderConfig != nil {
-			params = append(params,
-				standardproposalpreparer.WithGloasExecutionConfigProvider(executionConfig.builderConfig),
-				standardproposalpreparer.WithGloasForkEpoch(executionConfig.gloasForkEpoch),
-			)
-		}
+		}, executionConfig.proposalPreparerParameters()...)
 		proposalPreparer, err := standardproposalpreparer.New(ctx, params...)
 		if err != nil {
 			return nil, errors.Wrap(err, "failed to start proposal preparer service")
