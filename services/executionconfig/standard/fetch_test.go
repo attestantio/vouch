@@ -409,6 +409,32 @@ func TestProposerConfigDuringFetch(t *testing.T) {
 	require.Equal(t, bellatrix.ExecutionAddress{0x11}, mustFeeRecipient(t, s))
 }
 
+// TestProposerConfigReleasesTheConfiguration shows that reading a proposer configuration does not hold on to the
+// configuration, so a refresh that follows it is not blocked.
+func TestProposerConfigReleasesTheConfiguration(t *testing.T) {
+	ctx := context.Background()
+	recorder := &recordingScheduler{}
+	params := newGoodParams()
+	params.scheduler = recorder
+	s, err := standard.New(ctx, params.options()...)
+	require.NoError(t, err)
+	refresh := recorder.job(t, "Fetch relay execution configuration").job
+
+	_, err = s.ProposerConfig(ctx, nil, phase0.BLSPubKey{})
+	require.NoError(t, err)
+
+	refreshed := make(chan struct{})
+	go func() {
+		refresh(ctx)
+		close(refreshed)
+	}()
+	select {
+	case <-refreshed:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the refresh is blocked by the read of the proposer configuration")
+	}
+}
+
 func mustFeeRecipient(t *testing.T, s *standard.Service) bellatrix.ExecutionAddress {
 	t.Helper()
 	proposerConfig, err := s.ProposerConfig(context.Background(), nil, phase0.BLSPubKey{})
