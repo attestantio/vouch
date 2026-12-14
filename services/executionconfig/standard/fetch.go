@@ -76,15 +76,12 @@ func (s *Service) fetch(ctx context.Context) {
 		s.log.Trace().Msg("No config URL; using default configuration with fallback")
 	} else {
 		fetched, fetchErr := s.obtain(ctx, pubkeys)
-		switch {
-		case fetchErr != nil:
+		if fetchErr != nil {
 			s.log.Error().Str("config_url", s.configURL).Err(fetchErr).Msg("Failed to obtain execution configuration")
-		case fetched == nil:
-			s.log.Error().Str("config_url", s.configURL).Msg("Obtained nil execution configuration")
-		default:
+		} else {
 			executionConfig = fetched
 		}
-		s.fetchMetrics.observe(time.Since(started), fetchErr == nil && fetched != nil)
+		s.fetchMetrics.observe(time.Since(started), fetchErr == nil)
 	}
 
 	s.executionConfigMu.Lock()

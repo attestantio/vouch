@@ -91,9 +91,9 @@ func (s *Service) UpdatePreparations(ctx context.Context) error {
 
 // executionConfigProviderNow returns the provider of the execution configuration for a preparation made now.
 // A preparation covers the slots that follow, so the Gloas provider applies from the last slot before the fork.
+// The parameters ensure that there is a Gloas provider whenever the fork is scheduled.
 func (s *Service) executionConfigProviderNow() blockrelay.ExecutionConfigProvider {
-	if s.gloasExecutionConfigProvider != nil &&
-		s.chainTimeService.SlotToEpoch(s.chainTimeService.CurrentSlot()+1) >= s.gloasForkEpoch {
+	if s.chainTimeService.SlotToEpoch(s.chainTimeService.CurrentSlot()+1) >= s.gloasForkEpoch {
 		return s.gloasExecutionConfigProvider
 	}
 
