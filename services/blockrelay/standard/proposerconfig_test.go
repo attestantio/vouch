@@ -180,28 +180,6 @@ func TestProposerConfig(t *testing.T) {
 				},
 			},
 		},
-		{
-			name: "FallbackEPBSValues",
-			params: []standard.Parameter{
-				standard.WithMonitor(nullmetrics.New()),
-				standard.WithMajordomo(majordomoSvc),
-				standard.WithScheduler(mockScheduler),
-				standard.WithListenAddress(listenAddress),
-				standard.WithChainTime(chainTime),
-				standard.WithFallbackFeeRecipient(bellatrix.ExecutionAddress{0x01}),
-				standard.WithFallbackGasLimit(10000000),
-				standard.WithFallbackMinBid(5),
-				standard.WithFallbackBuilderBoostFactor(0),
-				standard.WithValidatingAccountsProvider(mockValidatingAccountsProvider),
-				standard.WithAccountsProvider(mockAccountsProvider),
-				standard.WithValidatorsProvider(mockValidatorsProvider),
-				standard.WithValidatorRegistrationSigner(mockSigner),
-				standard.WithReleaseVersion("test"),
-				standard.WithBuilderBidProvider(mock.BuilderBidProvider{}),
-			},
-			proposerConfig: `{"fee_recipient":"0x0100000000000000000000000000000000000000","gas_limit":"10000000","epbs_builder_config":{"min_bid":"5","builder_boost_factor":0,"builders":[]},"relays":[]}`,
-			gasLimit:       10000000,
-		},
 	}
 
 	for _, test := range tests {

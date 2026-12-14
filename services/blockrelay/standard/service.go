@@ -108,10 +108,10 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 		standardexecutionconfig.WithClientKeyURL(parameters.clientKeyURL),
 		standardexecutionconfig.WithCACertURL(parameters.caCertURL),
 		standardexecutionconfig.WithFallbacks(beaconblockproposer.Fallbacks{
-			FeeRecipient:       parameters.fallbackFeeRecipient,
-			GasLimit:           parameters.fallbackGasLimit,
-			MinBid:             parameters.fallbackMinBid,
-			BuilderBoostFactor: parameters.fallbackBuilderBoostFactor,
+			FeeRecipient: parameters.fallbackFeeRecipient,
+			GasLimit:     parameters.fallbackGasLimit,
+			// The ePBS fallbacks apply from Gloas, which the block relay does not serve.
+			BuilderBoostFactor: beaconblockproposer.DefaultBuilderBoostFactor,
 		}),
 		standardexecutionconfig.WithActiveUntil(gloasForkEpoch),
 	)

@@ -1,0 +1,301 @@
+// Copyright © 2026 Attestant Limited.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/attestantio/go-eth2-client/spec/bellatrix"
+	"github.com/attestantio/go-eth2-client/spec/phase0"
+	"github.com/attestantio/vouch/services/accountmanager"
+	"github.com/attestantio/vouch/services/beaconblockproposer"
+	"github.com/attestantio/vouch/services/blockrelay"
+	"github.com/attestantio/vouch/services/chaintime"
+	standardexecutionconfig "github.com/attestantio/vouch/services/executionconfig/standard"
+	"github.com/attestantio/vouch/services/metrics"
+	"github.com/attestantio/vouch/services/scheduler"
+	"github.com/attestantio/vouch/util"
+	"github.com/spf13/viper"
+	majordomo "github.com/wealdtech/go-majordomo"
+)
+
+// gloasSchedule is where the Gloas fork lies relative to the start of Vouch.
+type gloasSchedule struct {
+	forkEpoch phase0.Epoch
+	// scheduled is true if the chain has an epoch for the fork.
+	scheduled bool
+	// started is true if Vouch starts at or after the fork epoch.
+	started bool
+}
+
+// newGloasSchedule returns the schedule for a fork epoch, as reported by the chain, and the epoch at which Vouch starts.
+func newGloasSchedule(forkEpoch phase0.Epoch, currentEpoch phase0.Epoch) gloasSchedule {
+	return gloasSchedule{
+		forkEpoch: forkEpoch,
+		scheduled: forkEpoch != chaintime.FarFutureEpoch,
+		started:   currentEpoch >= forkEpoch,
+	}
+}
+
+// executionConfigSource is how one fetcher of the execution configuration is set up.
+type executionConfigSource struct {
+	configURL     string
+	clientCertURL string
+	clientKeyURL  string
+	caCertURL     string
+	fallbacks     beaconblockproposer.Fallbacks
+}
+
+// executionConfigSources are the sources that Vouch uses.
+type executionConfigSources struct {
+	// blockRelay supplies the execution configuration until the Gloas fork.  It is nil if Vouch starts at or after the fork.
+	blockRelay *executionConfigSource
+	// builderConfig supplies the execution configuration from the Gloas fork.  It is nil if the fork is not scheduled.
+	builderConfig *executionConfigSource
+}
+
+// setExecutionConfigDefaults sets the defaults for the settings that fall back on nothing else.
+// The settings that fall back on blockrelay, such as builderconfig.config.url, have no default: viper counts
+// a default as a value, which would stop them from falling back.
+func setExecutionConfigDefaults() {
+	viper.SetDefault("blockrelay.fallback-gas-limit", uint64(60000000))
+	viper.SetDefault("builderconfig.fallback-min-bid", uint64(0))
+	viper.SetDefault("builderconfig.fallback-builder-boost-factor", beaconblockproposer.DefaultBuilderBoostFactor)
+	viper.SetDefault("builderconfig.fallback-gas-limit", uint64(200000000))
+}
+
+// readExecutionConfigSources reads and checks the settings of the sources that the schedule calls for.
+// The numbers and the client certificate of builderconfig are checked whatever the schedule, so that a mistake in them
+// stops Vouch now, rather than when the fork is scheduled.
+func readExecutionConfigSources(schedule gloasSchedule) (*executionConfigSources, error) {
+	sources := &executionConfigSources{}
+
+	if !schedule.started {
+		blockRelay, err := readBlockRelaySource()
+		if err != nil {
+			return nil, err
+		}
+		sources.blockRelay = blockRelay
+	}
+
+	builderConfig, err := readBuilderConfigSource(schedule.scheduled)
+	if err != nil {
+		return nil, err
+	}
+	if schedule.scheduled {
+		sources.builderConfig = builderConfig
+	}
+
+	return sources, nil
+}
+
+func readBlockRelaySource() (*executionConfigSource, error) {
+	feeRecipient, err := feeRecipientSetting("blockrelay.fallback-fee-recipient")
+	if err != nil {
+		return nil, err
+	}
+	gasLimit, err := uint64Setting("blockrelay.fallback-gas-limit")
+	if err != nil {
+		return nil, err
+	}
+
+	return &executionConfigSource{
+		configURL:     viper.GetString("blockrelay.config.url"),
+		clientCertURL: viper.GetString("blockrelay.config.client-cert"),
+		clientKeyURL:  viper.GetString("blockrelay.config.client-key"),
+		caCertURL:     viper.GetString("blockrelay.config.ca-cert"),
+		fallbacks: beaconblockproposer.Fallbacks{
+			FeeRecipient: feeRecipient,
+			GasLimit:     gasLimit,
+			// The ePBS fallbacks apply from Gloas, which the block relay does not serve.
+			BuilderBoostFactor: beaconblockproposer.DefaultBuilderBoostFactor,
+		},
+	}, nil
+}
+
+// readBuilderConfigSource reads the settings of builderconfig.  The fallback fee recipient is only needed, and so
+// only checked, if feeRecipientNeeded is true.
+func readBuilderConfigSource(feeRecipientNeeded bool) (*executionConfigSource, error) {
+	minBid, err := uint64Setting("builderconfig.fallback-min-bid")
+	if err != nil {
+		return nil, err
+	}
+	boostFactor, err := uint64Setting("builderconfig.fallback-builder-boost-factor")
+	if err != nil {
+		return nil, err
+	}
+	gasLimit, err := uint64Setting("builderconfig.fallback-gas-limit")
+	if err != nil {
+		return nil, err
+	}
+	clientCertURL, clientKeyURL, err := builderConfigClientPair()
+	if err != nil {
+		return nil, err
+	}
+
+	var feeRecipient bellatrix.ExecutionAddress
+	if feeRecipientNeeded {
+		feeRecipient, err = feeRecipientSetting(builderConfigKey("fallback-fee-recipient"))
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return &executionConfigSource{
+		configURL:     viper.GetString(builderConfigKey("config.url")),
+		clientCertURL: clientCertURL,
+		clientKeyURL:  clientKeyURL,
+		caCertURL:     viper.GetString(builderConfigKey("config.ca-cert")),
+		fallbacks: beaconblockproposer.Fallbacks{
+			FeeRecipient:       feeRecipient,
+			GasLimit:           gasLimit,
+			MinBid:             phase0.Gwei(minBid),
+			BuilderBoostFactor: boostFactor,
+		},
+	}, nil
+}
+
+// builderConfigKey returns the key that a builderconfig setting is read from.  A setting that builderconfig does not
+// set is the setting of blockrelay.  A value that is set but empty is still a value.
+func builderConfigKey(setting string) string {
+	if viper.IsSet("builderconfig."+setting) || !viper.IsSet("blockrelay."+setting) {
+		return "builderconfig." + setting
+	}
+
+	return "blockrelay." + setting
+}
+
+// builderConfigClientPair returns the locations of the client certificate and key.  They only work as a pair, so they
+// both come from builderconfig if it sets one of them, and both from blockrelay if it sets neither.
+func builderConfigClientPair() (string, string, error) {
+	certSet := viper.IsSet("builderconfig.config.client-cert")
+	keySet := viper.IsSet("builderconfig.config.client-key")
+
+	switch {
+	case certSet != keySet:
+		return "", "", errors.New("builderconfig.config.client-cert and builderconfig.config.client-key must be set together")
+	case certSet:
+		return viper.GetString("builderconfig.config.client-cert"), viper.GetString("builderconfig.config.client-key"), nil
+	default:
+		return viper.GetString("blockrelay.config.client-cert"), viper.GetString("blockrelay.config.client-key"), nil
+	}
+}
+
+// feeRecipientSetting returns the named setting as a fee recipient, which cannot be missing or zero.
+func feeRecipientSetting(key string) (bellatrix.ExecutionAddress, error) {
+	var feeRecipient bellatrix.ExecutionAddress
+
+	data, err := hex.DecodeString(strings.TrimPrefix(viper.GetString(key), "0x"))
+	if err != nil {
+		return feeRecipient, fmt.Errorf("%s: invalid fallback fee recipient", key)
+	}
+	if len(data) == 0 {
+		return feeRecipient, fmt.Errorf("%s: no fallback fee recipient supplied", key)
+	}
+	if len(data) != len(feeRecipient) {
+		return feeRecipient, fmt.Errorf("%s: incorrect length for fallback fee recipient", key)
+	}
+	copy(feeRecipient[:], data)
+	if feeRecipient.IsZero() {
+		return feeRecipient, fmt.Errorf("%s: fee recipient supplied is zero", key)
+	}
+
+	return feeRecipient, nil
+}
+
+// executionConfigProviders are the providers of the execution configuration that Vouch started.
+type executionConfigProviders struct {
+	// blockRelay is nil if Vouch started at or after the Gloas fork.
+	blockRelay blockrelay.ExecutionConfigProvider
+	// builderConfig is nil if Gloas is not scheduled.
+	builderConfig  blockrelay.ExecutionConfigProvider
+	gloasForkEpoch phase0.Epoch
+}
+
+// gloas returns the provider for Gloas.  If Gloas is not scheduled it is the block relay, which is only there to
+// satisfy services that cannot be without one.
+func (p *executionConfigProviders) gloas() blockrelay.ExecutionConfigProvider {
+	if p.builderConfig != nil {
+		return p.builderConfig
+	}
+
+	return p.blockRelay
+}
+
+// beforeGloas returns the provider for the time before Gloas.  If Vouch started at or after the fork, which leaves no
+// such time, it is the builder configuration, which is only there to satisfy services that cannot be without one.
+func (p *executionConfigProviders) beforeGloas() blockrelay.ExecutionConfigProvider {
+	if p.blockRelay != nil {
+		return p.blockRelay
+	}
+
+	return p.builderConfig
+}
+
+// startBuilderConfig starts the fetcher of the execution configuration that applies from Gloas.
+func startBuilderConfig(ctx context.Context,
+	majordomo majordomo.Service,
+	monitor metrics.Service,
+	scheduler scheduler.Service,
+	chainTime chaintime.Service,
+	accountManager accountmanager.Service,
+	source *executionConfigSource,
+) (
+	blockrelay.ExecutionConfigProvider,
+	error,
+) {
+	return startExecutionConfigFetcher(ctx, "builderconfig", majordomo, monitor, scheduler, chainTime, accountManager, source, true)
+}
+
+// startExecutionConfigFetcher starts a fetcher of the execution configuration of a source.  The name of the fetcher
+// is also the module of which it takes its log level.  A fetcher that warns of min_value is one for Gloas, which
+// ignores it.
+func startExecutionConfigFetcher(ctx context.Context,
+	name string,
+	majordomo majordomo.Service,
+	monitor metrics.Service,
+	scheduler scheduler.Service,
+	chainTime chaintime.Service,
+	accountManager accountmanager.Service,
+	source *executionConfigSource,
+	warnMinValue bool,
+) (
+	blockrelay.ExecutionConfigProvider,
+	error,
+) {
+	provider, err := standardexecutionconfig.New(ctx,
+		standardexecutionconfig.WithLogLevel(util.LogLevel(name)),
+		standardexecutionconfig.WithName(name),
+		standardexecutionconfig.WithMonitor(monitor),
+		standardexecutionconfig.WithMajordomo(majordomo),
+		standardexecutionconfig.WithScheduler(scheduler),
+		standardexecutionconfig.WithChainTime(chainTime),
+		standardexecutionconfig.WithValidatingAccountsProvider(accountManager.(accountmanager.ValidatingAccountsProvider)),
+		standardexecutionconfig.WithConfigURL(source.configURL),
+		standardexecutionconfig.WithClientCertURL(source.clientCertURL),
+		standardexecutionconfig.WithClientKeyURL(source.clientKeyURL),
+		standardexecutionconfig.WithCACertURL(source.caCertURL),
+		standardexecutionconfig.WithFallbacks(source.fallbacks),
+		standardexecutionconfig.WithMinValueWarning(warnMinValue),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to start %s execution configuration: %w", name, err)
+	}
+
+	return provider, nil
+}
