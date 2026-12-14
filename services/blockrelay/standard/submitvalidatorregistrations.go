@@ -93,11 +93,6 @@ func (s *Service) submitValidatorRegistrations(ctx context.Context) {
 		s.log.Debug().Msg("No validating accounts; not submiting validator registrations")
 		return
 	}
-	if s.executionConfig == nil {
-		monitorValidatorRegistrations(false, time.Since(started))
-		s.log.Debug().Msg("No execution config; not submiting validator registrations")
-		return
-	}
 
 	if err := s.submitValidatorRegistrationsForAccounts(ctx, accounts); err != nil {
 		s.log.Error().Err(err).Msg("Failed to submit validator registrations")
@@ -111,10 +106,6 @@ func (s *Service) submitValidatorRegistrationsForAccounts(ctx context.Context,
 ) error {
 	ctx, span := otel.Tracer("attestantio.vouch.services.blockrelay.standard").Start(ctx, "submitValidatorRegistrationsForAccounts")
 	defer span.End()
-
-	if s.executionConfig == nil {
-		return errors.New("no execution configuration; cannot submit validator registrations at current")
-	}
 
 	controlledValidators := make(map[phase0.BLSPubKey]struct{}, len(accounts))
 	consensusRegistrations := make([]*consensusapi.VersionedSignedValidatorRegistration, 0, len(accounts))
@@ -169,13 +160,13 @@ func (s *Service) generateValidatorRegistrationsForAccount(ctx context.Context,
 	pubkey := util.ValidatorPubkey(account)
 	controlledValidators[pubkey] = struct{}{}
 
-	proposerConfig, err := s.executionConfig.ProposerConfig(ctx, account, pubkey, s.fallbacks)
+	proposerConfig, err := s.ProposerConfig(ctx, account, pubkey)
 	if err != nil {
 		return nil, errors.Wrap(err, "No proposer configuration; cannot submit validator registrations")
 	}
 	if proposerConfig.FeeRecipient.IsZero() {
 		s.log.Error().Stringer("validator", pubkey).Msg("Received 0 execution address for validator registration; using fallback")
-		proposerConfig.FeeRecipient = s.fallbacks.FeeRecipient
+		proposerConfig.FeeRecipient = s.fallbackFeeRecipient
 	}
 
 	consensusRegistrations := make([]*consensusapi.VersionedSignedValidatorRegistration, 0, len(proposerConfig.Relays))
