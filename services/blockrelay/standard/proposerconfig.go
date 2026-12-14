@@ -18,7 +18,6 @@ import (
 
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/attestantio/vouch/services/beaconblockproposer"
-	v2 "github.com/attestantio/vouch/services/blockrelay/v2"
 	e2wtypes "github.com/wealdtech/go-eth2-wallet-types/v2"
 )
 
@@ -30,14 +29,5 @@ func (s *Service) ProposerConfig(ctx context.Context,
 	*beaconblockproposer.ProposerConfig,
 	error,
 ) {
-	s.executionConfigMu.RLock()
-	defer s.executionConfigMu.RUnlock()
-	executionConfig := s.executionConfig
-	if executionConfig == nil {
-		s.log.Warn().Msg("No execution configuration available; using fallback information")
-		// An empty configuration resolves every value from the fallbacks.
-		executionConfig = &v2.ExecutionConfig{Version: 2}
-	}
-
-	return executionConfig.ProposerConfig(ctx, account, pubkey, s.fallbacks)
+	return s.executionConfigProvider.ProposerConfig(ctx, account, pubkey)
 }

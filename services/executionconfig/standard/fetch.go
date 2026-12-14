@@ -26,8 +26,8 @@ import (
 	httpconfidant "github.com/wealdtech/go-majordomo/confidants/http"
 )
 
-// fetchExecutionConfigRuntime sets the runtime for the next execution configuration call.
-func (s *Service) fetchExecutionConfigRuntime(_ context.Context) (
+// fetchRuntime sets the runtime for the next execution configuration call.
+func (s *Service) fetchRuntime(_ context.Context) (
 	time.Time,
 	error,
 ) {
@@ -40,10 +40,14 @@ func (s *Service) fetchExecutionConfigRuntime(_ context.Context) (
 	return s.chainTime.StartOfEpoch(s.chainTime.CurrentEpoch() + 1).Add(time.Duration(offset) * time.Second), nil
 }
 
-// fetchExecutionConfig fetches the execution configuration.
-func (s *Service) fetchExecutionConfig(ctx context.Context) {
+// Fetch the execution configuration.  A failed fetch keeps the configuration already held.
+func (s *Service) fetch(ctx context.Context) {
 	started := time.Now()
 	epoch := s.chainTime.CurrentEpoch()
+	if epoch >= s.activeUntil {
+		s.log.Trace().Uint64("epoch", uint64(epoch)).Msg("No longer fetching; keeping current configuration")
+		return
+	}
 
 	// Fetch the validating accounts for the next epoch, to ensure that we capture any validators
 	// that are going to start proposing soon.
@@ -51,7 +55,7 @@ func (s *Service) fetchExecutionConfig(ctx context.Context) {
 	// epoch, however preparations linger for a couple of epochs after registration so this is safe.
 	accounts, err := s.validatingAccountsProvider.ValidatingAccountsForEpoch(ctx, epoch+1)
 	if err != nil {
-		monitorExecutionConfig(time.Since(started), false)
+		s.fetchMetrics.observe(time.Since(started), false)
 		s.log.Error().Err(err).Msg("Failed to obtain validating accounts; falling back")
 		return
 	}
@@ -71,21 +75,16 @@ func (s *Service) fetchExecutionConfig(ctx context.Context) {
 	if s.configURL == "" {
 		s.log.Trace().Msg("No config URL; using default configuration with fallback")
 	} else {
-		succeeded := true
-		// Obtain the execution configuration, handling errors appropriately.
-		executionConfig, err = s.obtainExecutionConfig(ctx, pubkeys)
-		if err != nil {
-			succeeded = false
-			s.log.Error().Str("config_url", s.configURL).Err(err).Msg("Failed to obtain execution configuration")
-			// Restore current execution configuration.
-			executionConfig = s.executionConfig
-		} else if executionConfig == nil {
-			succeeded = false
+		fetched, fetchErr := s.obtain(ctx, pubkeys)
+		switch {
+		case fetchErr != nil:
+			s.log.Error().Str("config_url", s.configURL).Err(fetchErr).Msg("Failed to obtain execution configuration")
+		case fetched == nil:
 			s.log.Error().Str("config_url", s.configURL).Msg("Obtained nil execution configuration")
-			// Restore current execution configuration.
-			executionConfig = s.executionConfig
+		default:
+			executionConfig = fetched
 		}
-		monitorExecutionConfig(time.Since(started), succeeded)
+		s.fetchMetrics.observe(time.Since(started), fetchErr == nil && fetched != nil)
 	}
 
 	s.executionConfigMu.Lock()
@@ -95,7 +94,7 @@ func (s *Service) fetchExecutionConfig(ctx context.Context) {
 	s.log.Trace().Msg("Obtained configuration")
 }
 
-func (s *Service) obtainExecutionConfig(ctx context.Context,
+func (s *Service) obtain(ctx context.Context,
 	pubkeys []phase0.BLSPubKey,
 ) (
 	blockrelay.ExecutionConfigurator,
@@ -160,6 +159,9 @@ type minValueChecker interface {
 
 // warnIfMinValueIgnored warns when a loaded configuration starts to have min_value without an ePBS min_bid.
 func (s *Service) warnIfMinValueIgnored(executionConfig blockrelay.ExecutionConfigurator) {
+	if !s.warnMinValue {
+		return
+	}
 	checker, isChecker := executionConfig.(minValueChecker)
 	if !isChecker || !checker.HasMinValueWithoutEPBSMinBid() {
 		s.minValueWarned.Store(false)
