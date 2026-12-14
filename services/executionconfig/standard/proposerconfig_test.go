@@ -36,7 +36,7 @@ import (
 func TestProposerConfig(t *testing.T) {
 	ctx := context.Background()
 
-	testAccount := newTestAccount(t, "Interop 0")
+	testAccount := newTestAccount(t)
 	validatingAccounts := mockaccountmanager.NewValidatingAccountsProvider()
 	validatingAccounts.AddAccount(1, testAccount)
 

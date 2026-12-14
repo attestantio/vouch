@@ -23,11 +23,8 @@ import (
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	mockaccountmanager "github.com/attestantio/vouch/services/accountmanager/mock"
 	"github.com/attestantio/vouch/services/scheduler"
+	"github.com/attestantio/vouch/testutil"
 	"github.com/stretchr/testify/require"
-	e2types "github.com/wealdtech/go-eth2-types/v2"
-	keystorev4 "github.com/wealdtech/go-eth2-wallet-encryptor-keystorev4"
-	nd "github.com/wealdtech/go-eth2-wallet-nd/v2"
-	scratch "github.com/wealdtech/go-eth2-wallet-store-scratch"
 	e2wtypes "github.com/wealdtech/go-eth2-wallet-types/v2"
 	httpconfidant "github.com/wealdtech/go-majordomo/confidants/http"
 )
@@ -255,21 +252,13 @@ func (m *recordingMajordomo) Fetch(ctx context.Context, key string) ([]byte, err
 	return response, nil
 }
 
-// newTestAccount creates an account with a random key.
-func newTestAccount(t *testing.T, name string) e2wtypes.Account {
+// newTestAccount creates an account.
+func newTestAccount(t *testing.T) e2wtypes.Account {
 	t.Helper()
-	ctx := context.Background()
-
-	require.NoError(t, e2types.InitBLS())
-	wallet, err := nd.CreateWallet(ctx, "Test wallet", scratch.New(), keystorev4.New())
-	require.NoError(t, err)
-	require.NoError(t, wallet.(e2wtypes.WalletLocker).Unlock(ctx, nil))
-	key, err := e2types.GenerateBLSPrivateKey()
-	require.NoError(t, err)
-	account, err := wallet.(e2wtypes.WalletAccountImporter).ImportAccount(ctx, name, key.Marshal(), []byte("pass"))
+	accounts, err := testutil.CreateTestWalletAndAccounts([]phase0.ValidatorIndex{0}, testutil.TestAccountKey)
 	require.NoError(t, err)
 
-	return account
+	return accounts[0]
 }
 
 // switchableAccounts is a validating accounts provider that can be told to fail.
