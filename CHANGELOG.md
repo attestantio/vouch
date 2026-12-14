@@ -1,3 +1,18 @@
+dev:
+  - add builderconfig.config.url, builderconfig.config.client-cert, builderconfig.config.client-key, builderconfig.config.ca-cert, builderconfig.fallback-fee-recipient and builderconfig.log-results, each taking the blockrelay value when not set; the client certificate and key must be set together; log-results has no effect yet
+  - add builderconfig.fallback-gas-limit, defaulting to 200000000 and never taking the blockrelay value
+  - read the execution configuration for gloas proposer preferences, builder preferences, ePBS builder configuration and proposal preparations from builderconfig
+  - change the default of blockrelay.fallback-gas-limit from 36000000 to 60000000; every validator registration is signed again once after the upgrade, as its content changes
+  - do not start the block relay when starting at or after the gloas fork epoch, and require blockrelay.fallback-fee-recipient only when it runs; require builderconfig.fallback-fee-recipient, set or inherited, when gloas is scheduled
+  - stop fetching the relay execution configuration and submitting validator registrations, including those forwarded by beacon nodes, from the gloas fork epoch; a running Vouch keeps the block relay listener open until it restarts
+  - prepare proposals from the builderconfig execution configuration from the last slot before the gloas fork, with an extra preparation halfway through that slot
+  - do not count a 410 answer to proposal preparations from a beacon node as a failure
+  - print {"blockrelay":...,"builderconfig":...} from --proposer-config-check, leaving out the source Vouch does not use, and show gas_limit in each proposer configuration
+  - name the key in fallback fee recipient errors
+  - add vouch_builderconfig_execution_config_total and vouch_builderconfig_execution_config_duration_seconds metrics
+  - log relay execution configuration fetches as service executionconfig name relay, rather than service blockrelay
+  - fix the block relay auction returning on error with the execution configuration lock held, and validator registrations reading the execution configuration without it
+
 1.14.0-beta.1:
   - add gloas (ePBS) support
   - add gloas self-build beacon block proposal path: request an ePBS proposal with its payload, sign the beacon block and execution payload envelope, publish the block then the envelope
