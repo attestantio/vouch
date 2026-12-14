@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/attestantio/go-eth2-client/spec/bellatrix"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
@@ -115,8 +116,20 @@ var (
 			GasLimit:           200000000,
 			BuilderBoostFactor: 100,
 		},
+		timeout: defaultBuilderConfigTimeout,
 	}
 )
+
+// defaultBuilderConfigTimeout is the timeout of a fetch of the builder configuration that nothing sets.
+const defaultBuilderConfigTimeout = 5 * time.Second
+
+// withTimeout returns the source with another timeout.
+func withTimeout(source *executionConfigSource, timeout time.Duration) *executionConfigSource {
+	copied := *source
+	copied.timeout = timeout
+
+	return &copied
+}
 
 // withFallbacks returns the source with other fallbacks.
 func withFallbacks(source *executionConfigSource, update func(*beaconblockproposer.Fallbacks)) *executionConfigSource {
@@ -209,6 +222,7 @@ builderconfig:
 					MinBid:             7,
 					BuilderBoostFactor: 95,
 				},
+				timeout: defaultBuilderConfigTimeout,
 			},
 		},
 
@@ -285,6 +299,78 @@ builderconfig:
 			builderConfig: withFallbacks(inheritedBuilderConfigSource, func(f *beaconblockproposer.Fallbacks) {
 				f.GasLimit = 250000000
 			}),
+		},
+
+		// The timeout is that of the builder configuration, and only of it.
+		{
+			name:     "TimeoutSet",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+builderconfig:
+  timeout: '8s'
+`,
+			blockRelay:    blockRelaySource,
+			builderConfig: withTimeout(inheritedBuilderConfigSource, 8*time.Second),
+		},
+		{
+			// The shortest timeout there is, which is still a timeout.
+			name:     "TimeoutOfOneNanosecond",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+builderconfig:
+  timeout: '1ns'
+`,
+			blockRelay:    blockRelaySource,
+			builderConfig: withTimeout(inheritedBuilderConfigSource, time.Nanosecond),
+		},
+		{
+			name:     "TimeoutSetByEnvironment",
+			schedule: beforeFork,
+			yaml:     blockRelayYAML,
+			env:      map[string]string{"BUILDERCONFIG_TIMEOUT": "3s"},
+
+			blockRelay:    blockRelaySource,
+			builderConfig: withTimeout(inheritedBuilderConfigSource, 3*time.Second),
+		},
+		{
+			name:     "BlockRelayTimeoutIsNotInherited",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+  timeout: '8s'
+`,
+			blockRelay:    blockRelaySource,
+			builderConfig: inheritedBuilderConfigSource,
+		},
+		{
+			// A timeout of 0 takes the timeout that applies to everything.
+			name:     "TimeoutOfZeroTakesTheGlobalTimeout",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+builderconfig:
+  timeout: 0
+timeout: '3s'
+`,
+			blockRelay:    blockRelaySource,
+			builderConfig: withTimeout(inheritedBuilderConfigSource, 3*time.Second),
+		},
+		{
+			name:     "TimeoutNegative",
+			schedule: notScheduled,
+			yaml: blockRelayYAML + `
+builderconfig:
+  timeout: '-1s'
+`,
+			err: "builderconfig.timeout: invalid value -1s; must be a positive duration",
+		},
+		{
+			// With no timeout of its own and none that applies to everything, a fetch would have no limit.
+			name:     "TimeoutOfZeroWithoutGlobalTimeout",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+builderconfig:
+  timeout: 0
+`,
+			err: "builderconfig.timeout: invalid value 0s; must be a positive duration",
 		},
 
 		// An explicit empty value is a value.
@@ -535,7 +621,7 @@ builderconfig:
 			}},
 			builderConfig: &executionConfigSource{fallbacks: beaconblockproposer.Fallbacks{
 				FeeRecipient: addressOf(0x02), GasLimit: 200000000, BuilderBoostFactor: 100,
-			}},
+			}, timeout: defaultBuilderConfigTimeout},
 		},
 		{
 			name:     "NoFeeRecipientStartedAtFork",
@@ -556,7 +642,7 @@ builderconfig:
 `,
 			builderConfig: &executionConfigSource{fallbacks: beaconblockproposer.Fallbacks{
 				FeeRecipient: addressOf(0x02), GasLimit: 200000000, BuilderBoostFactor: 100,
-			}},
+			}, timeout: defaultBuilderConfigTimeout},
 		},
 		{
 			name:     "BuilderConfigFeeRecipientOnlyForkAtGenesis",
@@ -567,7 +653,7 @@ builderconfig:
 `,
 			builderConfig: &executionConfigSource{fallbacks: beaconblockproposer.Fallbacks{
 				FeeRecipient: addressOf(0x02), GasLimit: 200000000, BuilderBoostFactor: 100,
-			}},
+			}, timeout: defaultBuilderConfigTimeout},
 		},
 
 		// A bad fee recipient is named by the key that gave it.
@@ -648,7 +734,7 @@ builderconfig:
 			yaml:     "blockrelay:\n  fallback-fee-recipient: '0xZZ'\nbuilderconfig:\n  fallback-fee-recipient: '" + feeRecipientB + "'\n",
 			builderConfig: &executionConfigSource{fallbacks: beaconblockproposer.Fallbacks{
 				FeeRecipient: addressOf(0x02), GasLimit: 200000000, BuilderBoostFactor: 100,
-			}},
+			}, timeout: defaultBuilderConfigTimeout},
 		},
 	}
 
@@ -820,6 +906,7 @@ func TestExecutionConfigDefaults(t *testing.T) {
 	require.Equal(t, uint64(200000000), viper.GetUint64("builderconfig.fallback-gas-limit"))
 	require.Equal(t, uint64(0), viper.GetUint64("builderconfig.fallback-min-bid"))
 	require.Equal(t, uint64(100), viper.GetUint64("builderconfig.fallback-builder-boost-factor"))
+	require.Equal(t, 5*time.Second, viper.GetDuration("builderconfig.timeout"))
 	for _, key := range []string{
 		"builderconfig.fallback-fee-recipient",
 		"builderconfig.config.url",

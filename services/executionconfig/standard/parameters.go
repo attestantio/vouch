@@ -14,6 +14,8 @@
 package standard
 
 import (
+	"time"
+
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/attestantio/vouch/services/accountmanager"
 	"github.com/attestantio/vouch/services/beaconblockproposer"
@@ -40,6 +42,7 @@ type parameters struct {
 	fallbacks                  beaconblockproposer.Fallbacks
 	activeUntil                phase0.Epoch
 	warnMinValue               bool
+	timeout                    time.Duration
 }
 
 // Parameter is the interface for service parameters.
@@ -154,6 +157,14 @@ func WithMinValueWarning(warn bool) Parameter {
 	})
 }
 
+// WithTimeout sets the longest that a fetch of the execution configuration can take, including the first, which New
+// carries out.  A fetch that takes longer fails like any other.  Without it a fetch has no deadline.
+func WithTimeout(timeout time.Duration) Parameter {
+	return parameterFunc(func(p *parameters) {
+		p.timeout = timeout
+	})
+}
+
 // parseAndCheckParameters parses and checks parameters to ensure that mandatory parameters are present and correct.
 func parseAndCheckParameters(params ...Parameter) (*parameters, error) {
 	parameters := parameters{
@@ -184,6 +195,7 @@ func (p *parameters) validate() error {
 		{p.validatingAccountsProvider != nil, "no validating accounts provider specified"},
 		{!p.fallbacks.FeeRecipient.IsZero(), "no fallback fee recipient specified"},
 		{p.fallbacks.GasLimit != 0, "no fallback gas limit specified"},
+		{p.timeout >= 0, "timeout must not be negative"},
 	}
 	for _, check := range checks {
 		if !check.valid {

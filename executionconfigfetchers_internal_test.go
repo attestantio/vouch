@@ -277,12 +277,16 @@ type fetchRecorder struct {
 	mutex  sync.Mutex
 	keys   []string
 	config string
+	// deadlines are the deadlines of the requests, in the order of keys.  A request without one has the zero time.
+	deadlines []time.Time
 }
 
-func (m *fetchRecorder) Fetch(_ context.Context, key string) ([]byte, error) {
+func (m *fetchRecorder) Fetch(ctx context.Context, key string) ([]byte, error) {
+	deadline, _ := ctx.Deadline()
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 	m.keys = append(m.keys, key)
+	m.deadlines = append(m.deadlines, deadline)
 
 	return []byte(m.config), nil
 }
@@ -343,21 +347,24 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 
 	tests := []struct {
 		name  string
-		start func(context.Context, *fetchRecorder, *jobRecorder) (blockrelay.ExecutionConfigProvider, error)
+		start func(context.Context, *fetchRecorder, *jobRecorder, *executionConfigSource) (blockrelay.ExecutionConfigProvider, error)
 		job   string
 		warns bool
+		// timeout is the timeout of the source, which limits each request that the fetcher makes.
+		timeout time.Duration
 	}{
 		{
 			name: "BuilderConfig",
-			start: func(ctx context.Context, majordomo *fetchRecorder, scheduler *jobRecorder) (blockrelay.ExecutionConfigProvider, error) {
+			start: func(ctx context.Context, majordomo *fetchRecorder, scheduler *jobRecorder, source *executionConfigSource) (blockrelay.ExecutionConfigProvider, error) {
 				return startBuilderConfig(ctx, majordomo, nullmetrics.New(), scheduler, newTestChainTime(t), mockaccountmanager.NewValidatingAccountsProvider(), source)
 			},
-			job:   "Fetch builderconfig execution configuration",
-			warns: true,
+			job:     "Fetch builderconfig execution configuration",
+			warns:   true,
+			timeout: 7 * time.Second,
 		},
 		{
 			name: "RelayWithoutWarning",
-			start: func(ctx context.Context, majordomo *fetchRecorder, scheduler *jobRecorder) (blockrelay.ExecutionConfigProvider, error) {
+			start: func(ctx context.Context, majordomo *fetchRecorder, scheduler *jobRecorder, source *executionConfigSource) (blockrelay.ExecutionConfigProvider, error) {
 				return startExecutionConfigFetcher(ctx, "relay", majordomo, nullmetrics.New(), scheduler, newTestChainTime(t), mockaccountmanager.NewValidatingAccountsProvider(), source, false)
 			},
 			job: "Fetch relay execution configuration",
@@ -375,7 +382,9 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 			majordomo := &fetchRecorder{config: config}
 			jobs := &jobRecorder{}
 
-			provider, err := test.start(ctx, majordomo, jobs)
+			before := time.Now()
+			provider, err := test.start(ctx, majordomo, jobs, withTimeout(source, test.timeout))
+			after := time.Now()
 			require.NoError(t, err)
 
 			// The locations, in the order in which they are needed to fetch from a server that asks for a client
@@ -386,6 +395,14 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 				"file:///certs/ca.crt",
 				"https://config.example/proposers",
 			}, majordomo.keys)
+			// Each request is limited by the timeout of the source, or by nothing if the source has none.
+			for i, deadline := range majordomo.deadlines {
+				if test.timeout == 0 {
+					require.True(t, deadline.IsZero(), "request for %s has a deadline", majordomo.keys[i])
+				} else {
+					require.WithinRange(t, deadline, before.Add(test.timeout), after.Add(test.timeout), "deadline of the request for %s", majordomo.keys[i])
+				}
+			}
 			require.Equal(t, []string{test.job}, jobs.names)
 			require.Equal(t, test.warns, capture.HasLog(map[string]any{"message": minValueWarning}))
 

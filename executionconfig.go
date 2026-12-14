@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/attestantio/go-block-relay/services/blockauctioneer"
 	"github.com/attestantio/go-eth2-client/spec/bellatrix"
@@ -61,6 +62,8 @@ type executionConfigSource struct {
 	clientKeyURL  string
 	caCertURL     string
 	fallbacks     beaconblockproposer.Fallbacks
+	// timeout is the longest that a fetch can take.  If it is zero there is no limit.
+	timeout time.Duration
 }
 
 // executionConfigSources are the sources that Vouch uses.
@@ -79,6 +82,7 @@ func setExecutionConfigDefaults() {
 	viper.SetDefault("builderconfig.fallback-min-bid", uint64(0))
 	viper.SetDefault("builderconfig.fallback-builder-boost-factor", beaconblockproposer.DefaultBuilderBoostFactor)
 	viper.SetDefault("builderconfig.fallback-gas-limit", uint64(200000000))
+	viper.SetDefault("builderconfig.timeout", 5*time.Second)
 }
 
 // readExecutionConfigSources reads and checks the settings of the sources that the schedule calls for.
@@ -149,6 +153,10 @@ func readBuilderConfigSource(feeRecipientNeeded bool) (*executionConfigSource, e
 	if err != nil {
 		return nil, err
 	}
+	timeout := util.Timeout("builderconfig")
+	if timeout <= 0 {
+		return nil, fmt.Errorf("builderconfig.timeout: invalid value %v; must be a positive duration", timeout)
+	}
 
 	var feeRecipient bellatrix.ExecutionAddress
 	if feeRecipientNeeded {
@@ -169,6 +177,7 @@ func readBuilderConfigSource(feeRecipientNeeded bool) (*executionConfigSource, e
 			MinBid:             phase0.Gwei(minBid),
 			BuilderBoostFactor: boostFactor,
 		},
+		timeout: timeout,
 	}, nil
 }
 
@@ -338,6 +347,7 @@ func startExecutionConfigFetcher(ctx context.Context,
 		standardexecutionconfig.WithClientKeyURL(source.clientKeyURL),
 		standardexecutionconfig.WithCACertURL(source.caCertURL),
 		standardexecutionconfig.WithFallbacks(source.fallbacks),
+		standardexecutionconfig.WithTimeout(source.timeout),
 		standardexecutionconfig.WithMinValueWarning(warnMinValue),
 	)
 	if err != nil {
