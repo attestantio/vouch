@@ -36,7 +36,7 @@ const gloasForkPreparationJobName = "Prepare proposals before Gloas fork"
 // farFutureChainTime puts slots that are far off in the far future, where the arithmetic of a slot number
 // that has wrapped around would put them anywhere.
 type farFutureChainTime struct {
-	*recordingChainTime
+	chaintime.Service
 }
 
 func (c farFutureChainTime) StartOfSlot(slot phase0.Slot) time.Time {
@@ -44,7 +44,7 @@ func (c farFutureChainTime) StartOfSlot(slot phase0.Slot) time.Time {
 		return time.Date(9999, time.January, 1, 0, 0, 0, 0, time.UTC)
 	}
 
-	return c.recordingChainTime.StartOfSlot(slot)
+	return c.Service.StartOfSlot(slot)
 }
 
 // jobRuntime returns the time for which the named job is scheduled.
@@ -61,7 +61,9 @@ func (s *recordingScheduler) jobRuntime(name string) (time.Time, bool) {
 }
 
 // TestScheduleGloasForkPreparation shows that a preparation is scheduled for halfway through the last slot before
-// the Gloas fork, so that the first proposals of the fork are prepared with the Gloas configuration.
+// the Gloas fork, so that the first proposals of the fork are prepared with the Gloas configuration.  The time
+// stands still in the bubble, so a job that is due a nanosecond before or after the check is told from one that is due
+// at the check.
 func TestScheduleGloasForkPreparation(t *testing.T) {
 	const (
 		slotDuration = 12 * time.Second
@@ -89,19 +91,15 @@ func TestScheduleGloasForkPreparation(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				ctx := context.Background()
+				specProvider, chainTime := newForkChainTime(t, time.Now().Add(test.until-runtimeOffset),
+					map[string]uint64{"BELLATRIX_FORK_EPOCH": 0, "GLOAS_FORK_EPOCH": uint64(test.forkEpoch)})
 				recorder := &recordingScheduler{}
-				service := &Service{
-					chainTimeService: farFutureChainTime{&recordingChainTime{
-						genesisTime:   time.Now().Add(test.until - runtimeOffset),
-						slotDuration:  slotDuration,
-						slotsPerEpoch: 32,
-					}},
-					scheduler:      recorder,
-					gloasForkEpoch: test.forkEpoch,
-				}
 
-				require.NoError(t, service.scheduleGloasForkPreparation(ctx))
+				newProposerPreferencesController(t, &recordingEventsProvider{},
+					WithSpecProvider(specProvider),
+					WithChainTimeService(farFutureChainTime{chainTime}),
+					WithScheduler(recorder),
+				)
 
 				runtime, scheduled := recorder.jobRuntime(gloasForkPreparationJobName)
 				require.Equal(t, test.scheduled, scheduled)
@@ -112,18 +110,6 @@ func TestScheduleGloasForkPreparation(t *testing.T) {
 			})
 		})
 	}
-}
-
-func TestScheduleGloasForkPreparationFailure(t *testing.T) {
-	service := &Service{
-		chainTimeService: &recordingChainTime{genesisTime: time.Now(), slotDuration: 12 * time.Second, slotsPerEpoch: 32},
-		scheduler:        &recordingScheduler{err: errors.New("scheduler failed")},
-		gloasForkEpoch:   10,
-	}
-
-	require.EqualError(t,
-		service.scheduleGloasForkPreparation(context.Background()),
-		"failed to schedule proposals preparation for the Gloas fork: scheduler failed")
 }
 
 // forkSpecProvider adds fork epochs to the spec.
@@ -186,7 +172,8 @@ func newForkChainTime(t *testing.T, genesis time.Time, epochs map[string]uint64)
 }
 
 // TestNewSchedulesGloasForkPreparation shows that the controller schedules the preparation when it starts, and
-// that the job prepares proposals.
+// that the job prepares proposals.  The test runs in a bubble, so that the time at which the preparation is due does
+// not depend on how long the controller takes to start.
 func TestNewSchedulesGloasForkPreparation(t *testing.T) {
 	ctx := context.Background()
 
@@ -212,43 +199,48 @@ func TestNewSchedulesGloasForkPreparation(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			genesis := time.Now()
-			specProvider, chainTime := newForkChainTime(t, genesis, test.epochs)
-			recorder := &recordingScheduler{}
-			preparer := &markedPreparer{}
+			synctest.Test(t, func(t *testing.T) {
+				genesis := time.Now()
+				specProvider, chainTime := newForkChainTime(t, genesis, test.epochs)
+				recorder := &recordingScheduler{}
+				preparer := &markedPreparer{}
 
-			newProposerPreferencesController(t, &recordingEventsProvider{},
-				WithSpecProvider(specProvider),
-				WithChainTimeService(chainTime),
-				WithScheduler(recorder),
-				WithProposalsPreparer(preparer),
-			)
+				newProposerPreferencesController(t, &recordingEventsProvider{},
+					WithSpecProvider(specProvider),
+					WithChainTimeService(chainTime),
+					WithScheduler(recorder),
+					WithProposalsPreparer(preparer),
+				)
 
-			runtime, scheduled := recorder.jobRuntime(gloasForkPreparationJobName)
-			require.Equal(t, test.scheduled, scheduled)
-			if !test.scheduled {
-				return
-			}
-			// Halfway through the last slot of epoch 9.
-			require.True(t, genesis.Add(319*12*time.Second+6*time.Second).Equal(runtime), "got %v", runtime)
+				runtime, scheduled := recorder.jobRuntime(gloasForkPreparationJobName)
+				require.Equal(t, test.scheduled, scheduled)
+				if !test.scheduled {
+					return
+				}
+				// Halfway through the last slot of epoch 9.
+				require.True(t, genesis.Add(319*12*time.Second+6*time.Second).Equal(runtime), "got %v", runtime)
 
-			require.Equal(t, 0, preparer.markedCount())
-			recorder.RunJobIfExists(context.WithValue(ctx, preparationMarker{}, true), gloasForkPreparationJobName)
-			require.Equal(t, 1, preparer.markedCount())
+				require.Equal(t, 0, preparer.markedCount())
+				recorder.RunJobIfExists(context.WithValue(ctx, preparationMarker{}, true), gloasForkPreparationJobName)
+				require.Equal(t, 1, preparer.markedCount())
+			})
 		})
 	}
 }
 
 // TestNewFailsWhenGloasForkPreparationCannotBeScheduled shows that the controller does not start if the preparation
-// for the Gloas fork cannot be scheduled.
+// for the Gloas fork cannot be scheduled.  It runs in a bubble because the preparation is not scheduled if it is due
+// by the time that the controller checks.
 func TestNewFailsWhenGloasForkPreparationCannotBeScheduled(t *testing.T) {
-	specProvider, chainTime := newForkChainTime(t, time.Now(), map[string]uint64{"BELLATRIX_FORK_EPOCH": 0, "GLOAS_FORK_EPOCH": 10})
+	synctest.Test(t, func(t *testing.T) {
+		specProvider, chainTime := newForkChainTime(t, time.Now(), map[string]uint64{"BELLATRIX_FORK_EPOCH": 0, "GLOAS_FORK_EPOCH": 10})
 
-	err := tryNewProposerPreferencesController(t, &recordingEventsProvider{},
-		WithSpecProvider(specProvider),
-		WithChainTimeService(chainTime),
-		WithScheduler(&recordingScheduler{err: errors.New("scheduler failed")}),
-		WithProposalsPreparer(&markedPreparer{}),
-	)
-	require.EqualError(t, err, "failed to start controller tickers: failed to schedule proposals preparation for the Gloas fork: scheduler failed")
+		err := tryNewProposerPreferencesController(t, &recordingEventsProvider{},
+			WithSpecProvider(specProvider),
+			WithChainTimeService(chainTime),
+			WithScheduler(&recordingScheduler{err: errors.New("scheduler failed")}),
+			WithProposalsPreparer(&markedPreparer{}),
+		)
+		require.EqualError(t, err, "failed to start controller tickers: failed to schedule proposals preparation for the Gloas fork: scheduler failed")
+	})
 }

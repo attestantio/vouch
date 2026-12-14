@@ -140,10 +140,10 @@ func newProposerPreferencesController(t *testing.T, eventsProvider *recordingEve
 }
 
 // tryNewProposerPreferencesController is newProposerPreferencesController for a test that expects the controller to
-// fail to start.
+// fail to start.  The controller runs until the test ends, as it stops with the context of the test.
 func tryNewProposerPreferencesController(t *testing.T, eventsProvider *recordingEventsProvider, params ...Parameter) error {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	specProvider := &seedLookaheadSpecProvider{SpecProvider: mock.NewSpecProvider()}
 	chainTime, err := standardchaintime.New(ctx,
 		standardchaintime.WithLogLevel(zerolog.Disabled),
