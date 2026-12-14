@@ -35,7 +35,6 @@ import (
 	"github.com/attestantio/go-block-relay/services/blockauctioneer"
 	eth2client "github.com/attestantio/go-eth2-client"
 	"github.com/attestantio/go-eth2-client/api"
-	"github.com/attestantio/go-eth2-client/spec/bellatrix"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/attestantio/vouch/services/accountmanager"
 	dirkaccountmanager "github.com/attestantio/vouch/services/accountmanager/dirk"
@@ -264,9 +263,7 @@ func fetchConfig() error {
 	viper.SetDefault("controller.fast-track.grace", 500*time.Millisecond)
 	viper.SetDefault("blockrelay.timeout", 1*time.Second)
 	viper.SetDefault("blockrelay.listen-address", "0.0.0.0:18550")
-	viper.SetDefault("blockrelay.fallback-gas-limit", uint64(36000000))
-	viper.SetDefault("builderconfig.fallback-min-bid", uint64(0))
-	viper.SetDefault("builderconfig.fallback-builder-boost-factor", beaconblockproposer.DefaultBuilderBoostFactor)
+	setExecutionConfigDefaults()
 	viper.SetDefault("accountmanager.dirk.timeout", 30*time.Second)
 	viper.SetDefault("strategies.beaconblockproposal.best.execution-payload-factor", float64(0.0005))
 	viper.SetDefault("beaconblockproposer.builder-boost-factor", 91)
@@ -382,7 +379,7 @@ func startServices(ctx context.Context,
 	}
 
 	// We need to submit proposal preparations to all nodes that are acting as beacon block proposers.
-	proposalPreparer, err := initProposalPreparer(ctx, monitor, chainTime, bellatrixCapable, services.accountManager, services.blockRelay)
+	proposalPreparer, err := initProposalPreparer(ctx, monitor, chainTime, bellatrixCapable, services.accountManager, services.executionConfig)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -413,7 +410,7 @@ func startServices(ctx context.Context,
 		multiInstance,
 		services.payloadAttester,
 		services.proposerPreferences,
-		services.blockRelay,
+		services.executionConfig.gloas(),
 	)
 	if err != nil {
 		return nil, nil, err
@@ -432,7 +429,7 @@ type serviceFamily struct {
 	submitter                 submitter.Service
 	payloadAttester           payloadattester.Service
 	proposerPreferences       proposerpreferences.Service
-	blockRelay                blockrelay.Service
+	executionConfig           *executionConfigProviders
 	beaconBlockProposer       beaconblockproposer.Service
 	attester                  attester.Service
 	attestationAggregator     attestationaggregator.Service
@@ -445,6 +442,13 @@ func startServiceFamily(ctx context.Context,
 	eth2Client eth2client.Service,
 	chainTime chaintime.Service,
 ) (*serviceFamily, error) {
+	// Check the execution configuration settings before starting what takes time.
+	schedule := newGloasSchedule(chainTime.HardForkEpoch(ctx, "GLOAS_FORK_EPOCH"), chainTime.CurrentEpoch())
+	sources, err := readExecutionConfigSources(schedule)
+	if err != nil {
+		return nil, err
+	}
+
 	signedBeaconBlockProvider, beaconBlockHeaderProvider, err := startProviderServices(ctx, monitor)
 	if err != nil {
 		return nil, err
@@ -470,9 +474,23 @@ func startServiceFamily(ctx context.Context,
 		return nil, errors.Wrap(err, "failed to start proposer preferences")
 	}
 
-	blockRelay, err := startBlockRelay(ctx, majordomo, monitor, eth2Client, schedulerSvc, chainTime, accountManager, signerSvc, cacheSvc)
-	if err != nil {
-		return nil, err
+	// The block relay supplies the execution configuration until the Gloas fork, and does not run from it.
+	// The builder configuration supplies it from the fork.
+	executionConfig := &executionConfigProviders{gloasForkEpoch: schedule.forkEpoch}
+	var blockAuctioneer blockauctioneer.BlockAuctioneer
+	if sources.blockRelay != nil {
+		blockRelay, err := startBlockRelay(ctx, majordomo, monitor, eth2Client, schedulerSvc, chainTime, accountManager, signerSvc, cacheSvc, sources.blockRelay)
+		if err != nil {
+			return nil, err
+		}
+		executionConfig.blockRelay = blockRelay.(blockrelay.ExecutionConfigProvider)
+		blockAuctioneer = blockRelay.(blockauctioneer.BlockAuctioneer)
+	}
+	if sources.builderConfig != nil {
+		executionConfig.builderConfig, err = startBuilderConfig(ctx, majordomo, monitor, schedulerSvc, chainTime, accountManager, sources.builderConfig)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	beaconBlockProposer, attesterSvc, attestationAggregator, beaconCommitteeSubscriber, err := startSigningServices(ctx,
@@ -482,7 +500,8 @@ func startServiceFamily(ctx context.Context,
 		chainTime,
 		cacheSvc,
 		signerSvc,
-		blockRelay,
+		executionConfig.gloas(),
+		blockAuctioneer,
 		accountManager,
 		submitter,
 		proposerPreferences,
@@ -501,7 +520,7 @@ func startServiceFamily(ctx context.Context,
 		submitter:                 submitter,
 		payloadAttester:           payloadAttester,
 		proposerPreferences:       proposerPreferences,
-		blockRelay:                blockRelay,
+		executionConfig:           executionConfig,
 		beaconBlockProposer:       beaconBlockProposer,
 		attester:                  attesterSvc,
 		attestationAggregator:     attestationAggregator,
@@ -621,7 +640,7 @@ func initController(ctx context.Context,
 	multiInstance multiinstance.Service,
 	payloadAttester payloadattester.Service,
 	proposerPreferences proposerpreferences.Publisher,
-	blockRelay blockrelay.Service,
+	executionConfigProvider blockrelay.ExecutionConfigProvider,
 ) (
 	*standardcontroller.Service,
 	error,
@@ -682,10 +701,6 @@ func initController(ctx context.Context,
 		)
 	}
 	if proposerPreferences != nil {
-		executionConfigProvider, ok := blockRelay.(blockrelay.ExecutionConfigProvider)
-		if !ok {
-			return nil, errors.New("block relay does not provide execution configuration")
-		}
 		controllerParams = append(controllerParams,
 			standardcontroller.WithProposerPreferences(proposerPreferences),
 			standardcontroller.WithExecutionConfigProvider(executionConfigProvider),
@@ -701,7 +716,7 @@ func initController(ctx context.Context,
 	return controller, nil
 }
 
-func initProposalPreparer(ctx context.Context, monitor metrics.Service, chainTime chaintime.Service, bellatrixCapable bool, accountManager accountmanager.Service, blockRelay blockrelay.Service) (proposalpreparer.Service, error) {
+func initProposalPreparer(ctx context.Context, monitor metrics.Service, chainTime chaintime.Service, bellatrixCapable bool, accountManager accountmanager.Service, executionConfig *executionConfigProviders) (proposalpreparer.Service, error) {
 	// We need to submit proposal preparations to all nodes that are acting as beacon block proposers.
 	nodeAddresses := util.BeaconNodeAddressesForProposing()
 	proposalPreparationsSubmitters := make([]eth2client.ProposalPreparationsSubmitter, 0, len(nodeAddresses))
@@ -715,14 +730,21 @@ func initProposalPreparer(ctx context.Context, monitor metrics.Service, chainTim
 
 	if bellatrixCapable {
 		log.Trace().Msg("Starting proposals preparer")
-		proposalPreparer, err := standardproposalpreparer.New(ctx,
+		params := []standardproposalpreparer.Parameter{
 			standardproposalpreparer.WithLogLevel(util.LogLevel("proposalspreparor")),
 			standardproposalpreparer.WithMonitor(monitor),
 			standardproposalpreparer.WithChainTimeService(chainTime),
 			standardproposalpreparer.WithValidatingAccountsProvider(accountManager.(accountmanager.ValidatingAccountsProvider)),
 			standardproposalpreparer.WithProposalPreparationsSubmitters(proposalPreparationsSubmitters),
-			standardproposalpreparer.WithExecutionConfigProvider(blockRelay.(blockrelay.ExecutionConfigProvider)),
-		)
+			standardproposalpreparer.WithExecutionConfigProvider(executionConfig.beforeGloas()),
+		}
+		if executionConfig.builderConfig != nil {
+			params = append(params,
+				standardproposalpreparer.WithGloasExecutionConfigProvider(executionConfig.builderConfig),
+				standardproposalpreparer.WithGloasForkEpoch(executionConfig.gloasForkEpoch),
+			)
+		}
+		proposalPreparer, err := standardproposalpreparer.New(ctx, params...)
 		if err != nil {
 			return nil, errors.Wrap(err, "failed to start proposal preparer service")
 		}
@@ -980,7 +1002,8 @@ func startSigningServices(ctx context.Context,
 	chainTime chaintime.Service,
 	cacheSvc cache.Service,
 	signerSvc signer.Service,
-	blockRelay blockrelay.Service,
+	executionConfigProvider blockrelay.ExecutionConfigProvider,
+	blockAuctioneer blockauctioneer.BlockAuctioneer,
 	accountManager accountmanager.Service,
 	submitterStrategy submitter.Service,
 	providerReadiness proposerpreferences.ProviderReadiness,
@@ -1012,8 +1035,8 @@ func startSigningServices(ctx context.Context,
 		standardbeaconblockproposer.WithLogLevel(util.LogLevel("beaconblockproposer")),
 		standardbeaconblockproposer.WithChainTime(chainTime),
 		standardbeaconblockproposer.WithProposalDataProvider(proposalProvider),
-		standardbeaconblockproposer.WithExecutionConfigProvider(blockRelay.(blockrelay.ExecutionConfigProvider)),
-		standardbeaconblockproposer.WithBlockAuctioneer(blockRelay.(blockauctioneer.BlockAuctioneer)),
+		standardbeaconblockproposer.WithExecutionConfigProvider(executionConfigProvider),
+		standardbeaconblockproposer.WithBlockAuctioneer(blockAuctioneer),
 		standardbeaconblockproposer.WithValidatingAccountsProvider(accountManager.(accountmanager.ValidatingAccountsProvider)),
 		standardbeaconblockproposer.WithExecutionChainHeadProvider(cacheSvc.(cache.ExecutionChainHeadProvider)),
 		standardbeaconblockproposer.WithGraffitiProvider(graffitiProvider),
@@ -2307,6 +2330,7 @@ func startBlockRelay(ctx context.Context,
 	accountManager accountmanager.Service,
 	signerSvc signer.Service,
 	cacheSvc cache.Service,
+	source *executionConfigSource,
 ) (
 	blockrelay.Service,
 	error,
@@ -2328,35 +2352,6 @@ func startBlockRelay(ctx context.Context,
 		secondaryValidatorRegistrationsSubmitters = append(secondaryValidatorRegistrationsSubmitters, client.(eth2client.ValidatorRegistrationsSubmitter))
 	}
 
-	var fallbackFeeRecipient bellatrix.ExecutionAddress
-	feeRecipient, err := hex.DecodeString(strings.TrimPrefix(viper.GetString("blockrelay.fallback-fee-recipient"), "0x"))
-	if err != nil {
-		return nil, errors.New("blockrelay: invalid fallback fee recipient")
-	}
-	if len(feeRecipient) == 0 {
-		return nil, errors.New("blockrelay: no fallback fee recipient supplied")
-	}
-	if len(feeRecipient) != len(fallbackFeeRecipient) {
-		return nil, errors.New("blockrelay: incorrect length for fallback fee recipient")
-	}
-	copy(fallbackFeeRecipient[:], feeRecipient)
-	if fallbackFeeRecipient.IsZero() {
-		return nil, errors.New("blockrelay: fee recipient supplied is zero")
-	}
-
-	fallbackGasLimit, err := uint64Setting("blockrelay.fallback-gas-limit")
-	if err != nil {
-		return nil, err
-	}
-	fallbackMinBid, err := uint64Setting("builderconfig.fallback-min-bid")
-	if err != nil {
-		return nil, err
-	}
-	fallbackBuilderBoostFactor, err := uint64Setting("builderconfig.fallback-builder-boost-factor")
-	if err != nil {
-		return nil, err
-	}
-
 	builderConfigs, err := obtainBuilderConfigs(ctx)
 	if err != nil {
 		return nil, err
@@ -2369,14 +2364,12 @@ func startBlockRelay(ctx context.Context,
 		standardblockrelay.WithMajordomo(majordomo),
 		standardblockrelay.WithScheduler(scheduler),
 		standardblockrelay.WithChainTime(chainTime),
-		standardblockrelay.WithConfigURL(viper.GetString("blockrelay.config.url")),
-		standardblockrelay.WithFallbackFeeRecipient(fallbackFeeRecipient),
-		standardblockrelay.WithFallbackGasLimit(fallbackGasLimit),
-		standardblockrelay.WithFallbackMinBid(phase0.Gwei(fallbackMinBid)),
-		standardblockrelay.WithFallbackBuilderBoostFactor(fallbackBuilderBoostFactor),
-		standardblockrelay.WithClientCertURL(viper.GetString("blockrelay.config.client-cert")),
-		standardblockrelay.WithClientKeyURL(viper.GetString("blockrelay.config.client-key")),
-		standardblockrelay.WithCACertURL(viper.GetString("blockrelay.config.ca-cert")),
+		standardblockrelay.WithConfigURL(source.configURL),
+		standardblockrelay.WithFallbackFeeRecipient(source.fallbacks.FeeRecipient),
+		standardblockrelay.WithFallbackGasLimit(source.fallbacks.GasLimit),
+		standardblockrelay.WithClientCertURL(source.clientCertURL),
+		standardblockrelay.WithClientKeyURL(source.clientKeyURL),
+		standardblockrelay.WithCACertURL(source.caCertURL),
 		standardblockrelay.WithAccountsProvider(accountManager.(accountmanager.AccountsProvider)),
 		standardblockrelay.WithValidatorsProvider(eth2Client.(eth2client.ValidatorsProvider)),
 		standardblockrelay.WithValidatingAccountsProvider(accountManager.(accountmanager.ValidatingAccountsProvider)),

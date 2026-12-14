@@ -33,8 +33,8 @@ func (s *Service) ValidatorRegistrations(ctx context.Context,
 	_, span := otel.Tracer("attestantio.vouch.services.blockrelay.standard").Start(ctx, "ValidatorRegistrations")
 	defer span.End()
 
-	// shortcut: a Vouch that is running when the fork passes keeps the listener open until it restarts, accepting
-	// registrations and dropping them; close the listener at the fork when an open port matters.
+	// Shortcut: a Vouch that is running when the fork passes keeps this listener open until it restarts, and drops the
+	// registrations that arrive; upgrade by closing the listener at the fork if an open port matters.
 	if s.gloasStarted() {
 		s.log.Trace().Msg("Gloas fork reached; not forwarding validator registrations")
 		return nil, nil
