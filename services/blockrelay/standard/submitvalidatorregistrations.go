@@ -54,6 +54,12 @@ func (s *Service) submitValidatorRegistrationsRuntime(_ context.Context) (
 	return s.chainTime.StartOfEpoch(currentEpoch + 1).Add(time.Duration(offset) * time.Millisecond), nil
 }
 
+// gloasStarted returns true once the Gloas fork has been reached.  From then proposer preferences replace
+// validator registrations, so none are signed or submitted.
+func (s *Service) gloasStarted() bool {
+	return s.chainTime.CurrentEpoch() >= s.gloasForkEpoch
+}
+
 // SubmitValidatorRegistrations submits validator registrations for the given accounts.
 func (s *Service) SubmitValidatorRegistrations(ctx context.Context,
 	accounts map[phase0.ValidatorIndex]e2wtypes.Account,
@@ -66,6 +72,11 @@ func (s *Service) submitValidatorRegistrations(ctx context.Context) {
 	ctx, span := otel.Tracer("attestantio.vouch.services.blockrelay.standard").Start(ctx, "submitValidatorRegistrations")
 	defer span.End()
 	started := time.Now()
+
+	if s.gloasStarted() {
+		s.log.Trace().Msg("Gloas fork reached; not submitting validator registrations")
+		return
+	}
 
 	// Only allow a single registration at a time.
 	if !s.activitySem.TryAcquire(1) {
@@ -106,6 +117,11 @@ func (s *Service) submitValidatorRegistrationsForAccounts(ctx context.Context,
 ) error {
 	ctx, span := otel.Tracer("attestantio.vouch.services.blockrelay.standard").Start(ctx, "submitValidatorRegistrationsForAccounts")
 	defer span.End()
+
+	if s.gloasStarted() {
+		s.log.Trace().Msg("Gloas fork reached; not submitting validator registrations")
+		return nil
+	}
 
 	controlledValidators := make(map[phase0.BLSPubKey]struct{}, len(accounts))
 	consensusRegistrations := make([]*consensusapi.VersionedSignedValidatorRegistration, 0, len(accounts))
@@ -226,6 +242,11 @@ func (s *Service) submitRelayRegistrations(ctx context.Context,
 				s.log.Error().Str("builder", builder).Msg("Builder client does not accept validator registrations")
 				return
 			}
+			// Registrations can take a while to generate, so the fork may have arrived since the run started.
+			if s.gloasStarted() {
+				s.log.Trace().Str("builder", builder).Msg("Gloas fork reached; not submitting validator registrations")
+				return
+			}
 			if err := submitter.SubmitValidatorRegistrations(ctx, &builderapi.SubmitValidatorRegistrationsOpts{
 				// Validator registrations can take a long time, as they are processed sequentially by some relays.  As such,
 				// unilaterally set the timeout here.  This code is within a waitgroup, so we're okay to wait for a little longer
@@ -260,6 +281,12 @@ func (s *Service) submitConsensusRegistrations(ctx context.Context,
 					attribute.String("node", submitter.(eth2client.Service).Address()),
 				))
 				defer span.End()
+
+				// Registrations can take a while to submit to the relays, so the fork may have arrived since the run started.
+				if s.gloasStarted() {
+					s.log.Trace().Str("client", submitter.(eth2client.Service).Address()).Msg("Gloas fork reached; not submitting secondary validator registrations")
+					return
+				}
 
 				s.log.Trace().Str("client", submitter.(eth2client.Service).Address()).Msg("Submitting secondary validator registrations")
 				if err := submitter.SubmitValidatorRegistrations(ctx, registrations); err != nil {
