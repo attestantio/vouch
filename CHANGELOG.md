@@ -13,6 +13,7 @@ dev:
   - add vouch_builderconfig_execution_config_total and vouch_builderconfig_execution_config_duration_seconds metrics
   - log relay execution configuration fetches as service executionconfig name relay, rather than service blockrelay, and name its scheduler job "Fetch relay execution configuration"
   - fix the block relay auction returning on error with the execution configuration lock held, and validator registrations reading the execution configuration without it
+  - fix Vouch refusing to start when a JSON configuration file sets blockrelay.fallback-gas-limit, builderconfig.fallback-gas-limit or builderconfig.fallback-min-bid to a million or more
 
 1.14.0-beta.1:
   - add gloas (ePBS) support

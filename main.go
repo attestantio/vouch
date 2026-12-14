@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"math/big"
 	"net/http"
 
@@ -2434,6 +2435,9 @@ func selectBuilderBidProvider(ctx context.Context,
 	return provider, nil
 }
 
+// maxExactFloat is the largest whole number that a float64 holds exactly, 2^53.
+const maxExactFloat = 1 << 53
+
 // uint64Setting returns the named setting as an unsigned integer.
 // Unlike viper.GetUint64 it rejects unset values and values that are not non-negative integers, rather than returning 0.
 // Callers register a default with viper.SetDefault, so an unset value means the default is missing.
@@ -2442,12 +2446,31 @@ func uint64Setting(key string) (uint64, error) {
 	if raw == nil {
 		return 0, fmt.Errorf("%s: not set", key)
 	}
-	value, err := strconv.ParseUint(fmt.Sprint(raw), 10, 64)
-	if err != nil {
+	value, valid := parseUint64(raw)
+	if !valid {
 		return 0, fmt.Errorf("%s: invalid value %v; must be a non-negative integer", key, raw)
 	}
 
 	return value, nil
+}
+
+// parseUint64 returns a setting value as an unsigned integer, if it is one.
+func parseUint64(raw any) (uint64, bool) {
+	number, isFloat := raw.(float64)
+	if !isFloat {
+		value, err := strconv.ParseUint(fmt.Sprint(raw), 10, 64)
+
+		return value, err == nil
+	}
+
+	// A JSON configuration file gives every number as a float64.  Printing one of a million or more gives
+	// exponent form, which is not an integer to parse, so use the float itself, if it is a whole number that
+	// it holds exactly.
+	if number < 0 || number > maxExactFloat || number != math.Trunc(number) {
+		return 0, false
+	}
+
+	return uint64(number), true
 }
 
 func obtainBuilderConfigs(ctx context.Context) (map[phase0.BLSPubKey]*blockrelay.BuilderConfig, error) {

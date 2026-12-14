@@ -14,6 +14,7 @@
 package main
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -32,6 +33,9 @@ func TestUint64Setting(t *testing.T) {
 		{name: "Integer", yaml: "key: 90", expected: 90},
 		{name: "Zero", yaml: "key: 0", expected: 0},
 		{name: "IntegerString", yaml: `key: "90"`, expected: 90},
+		{name: "MaxUint64", yaml: "key: 18446744073709551615", expected: math.MaxUint64},
+		{name: "MaxUint64String", yaml: `key: "18446744073709551615"`, expected: math.MaxUint64},
+		{name: "OverUint64String", yaml: `key: "18446744073709551616"`, err: "key: invalid value 18446744073709551616; must be a non-negative integer"},
 		{name: "Negative", yaml: "key: -1", err: "key: invalid value -1; must be a non-negative integer"},
 		{name: "Typo", yaml: `key: "9O"`, err: "key: invalid value 9O; must be a non-negative integer"},
 		{name: "Percent", yaml: `key: "90%"`, err: "key: invalid value 90%; must be a non-negative integer"},
