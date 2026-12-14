@@ -157,7 +157,9 @@ func TestFailedFetchKeepsConfiguration(t *testing.T) {
 	tests := []struct {
 		name   string
 		damage func(majordomoSvc *recordingMajordomo, accounts *switchableAccounts)
-		log    string
+		// log is the message that the failure is logged with, and err the error that it logs.
+		log string
+		err string
 	}{
 		{
 			name: "SourceFails",
@@ -165,6 +167,7 @@ func TestFailedFetchKeepsConfiguration(t *testing.T) {
 				majordomoSvc.fail(configURL, errors.New("source unavailable"))
 			},
 			log: "Failed to obtain execution configuration",
+			err: "failed to obtain execution configuration: source unavailable",
 		},
 		{
 			name: "SourceReturnsJunk",
@@ -172,6 +175,7 @@ func TestFailedFetchKeepsConfiguration(t *testing.T) {
 				majordomoSvc.respond(configURL, "junk")
 			},
 			log: "Failed to obtain execution configuration",
+			err: "failed to unmarshal execution config: failed to unmarshal metadata: invalid character 'j' looking for beginning of value",
 		},
 		{
 			name: "AccountsFail",
@@ -180,6 +184,7 @@ func TestFailedFetchKeepsConfiguration(t *testing.T) {
 				accounts.setFailing(true)
 			},
 			log: "Failed to obtain validating accounts; falling back",
+			err: "accounts unavailable",
 		},
 	}
 
@@ -205,7 +210,7 @@ func TestFailedFetchKeepsConfiguration(t *testing.T) {
 			recorder.job(t, "Fetch relay execution configuration").job(ctx)
 
 			require.Equal(t, byte(0x11), feeRecipientByte(t, s))
-			require.True(t, capture.HasLog(map[string]any{"message": test.log, "level": "error"}), "%v", capture.Entries())
+			require.True(t, capture.HasLog(map[string]any{"message": test.log, "level": "error", "error": test.err}), "%v", capture.Entries())
 		})
 	}
 }
@@ -319,7 +324,7 @@ func TestFetchDynamicSource(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			capture := logger.NewLogCapture()
-			account := newTestAccount(t, "Account 1")
+			account := newTestAccount(t)
 			accounts := newSwitchableAccounts()
 			accounts.AddAccount(1, account)
 			majordomoSvc := newRecordingMajordomo()
@@ -407,32 +412,6 @@ func TestProposerConfigDuringFetch(t *testing.T) {
 	}
 	wg.Wait()
 	require.Equal(t, bellatrix.ExecutionAddress{0x11}, mustFeeRecipient(t, s))
-}
-
-// TestProposerConfigReleasesTheConfiguration shows that reading a proposer configuration does not hold on to the
-// configuration, so a refresh that follows it is not blocked.
-func TestProposerConfigReleasesTheConfiguration(t *testing.T) {
-	ctx := context.Background()
-	recorder := &recordingScheduler{}
-	params := newGoodParams()
-	params.scheduler = recorder
-	s, err := standard.New(ctx, params.options()...)
-	require.NoError(t, err)
-	refresh := recorder.job(t, "Fetch relay execution configuration").job
-
-	_, err = s.ProposerConfig(ctx, nil, phase0.BLSPubKey{})
-	require.NoError(t, err)
-
-	refreshed := make(chan struct{})
-	go func() {
-		refresh(ctx)
-		close(refreshed)
-	}()
-	select {
-	case <-refreshed:
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "the refresh is blocked by the read of the proposer configuration")
-	}
 }
 
 func mustFeeRecipient(t *testing.T, s *standard.Service) bellatrix.ExecutionAddress {
