@@ -125,7 +125,7 @@ func TestProposerConfig(t *testing.T) {
 				standard.WithReleaseVersion("test"),
 				standard.WithBuilderBidProvider(mock.BuilderBidProvider{}),
 			},
-			proposerConfig: `{"fee_recipient":"0x0100000000000000000000000000000000000000","epbs_builder_config":{"min_bid":"0","builder_boost_factor":100,"builders":[]},"relays":[]}`,
+			proposerConfig: `{"fee_recipient":"0x0100000000000000000000000000000000000000","gas_limit":"10000000","epbs_builder_config":{"min_bid":"0","builder_boost_factor":100,"builders":[]},"relays":[]}`,
 			gasLimit:       10000000,
 		},
 		{
@@ -146,7 +146,7 @@ func TestProposerConfig(t *testing.T) {
 				standard.WithReleaseVersion("test"),
 				standard.WithBuilderBidProvider(mock.BuilderBidProvider{}),
 			},
-			proposerConfig: `{"fee_recipient":"0x0200000000000000000000000000000000000000","epbs_builder_config":{"min_bid":"0","builder_boost_factor":100,"builders":[]},"relays":[]}`,
+			proposerConfig: `{"fee_recipient":"0x0200000000000000000000000000000000000000","gas_limit":"20000000","epbs_builder_config":{"min_bid":"0","builder_boost_factor":100,"builders":[]},"relays":[]}`,
 			gasLimit:       20000000,
 			logEntries: []map[string]interface{}{
 				{
@@ -172,7 +172,7 @@ func TestProposerConfig(t *testing.T) {
 				standard.WithReleaseVersion("test"),
 				standard.WithBuilderBidProvider(mock.BuilderBidProvider{}),
 			},
-			proposerConfig: `{"fee_recipient":"0x0100000000000000000000000000000000000000","epbs_builder_config":{"min_bid":"0","builder_boost_factor":100,"builders":[]},"relays":[]}`,
+			proposerConfig: `{"fee_recipient":"0x0100000000000000000000000000000000000000","gas_limit":"10000000","epbs_builder_config":{"min_bid":"0","builder_boost_factor":100,"builders":[]},"relays":[]}`,
 			gasLimit:       10000000,
 			logEntries: []map[string]interface{}{
 				{
@@ -199,7 +199,7 @@ func TestProposerConfig(t *testing.T) {
 				standard.WithReleaseVersion("test"),
 				standard.WithBuilderBidProvider(mock.BuilderBidProvider{}),
 			},
-			proposerConfig: `{"fee_recipient":"0x0100000000000000000000000000000000000000","epbs_builder_config":{"min_bid":"5","builder_boost_factor":0,"builders":[]},"relays":[]}`,
+			proposerConfig: `{"fee_recipient":"0x0100000000000000000000000000000000000000","gas_limit":"10000000","epbs_builder_config":{"min_bid":"5","builder_boost_factor":0,"builders":[]},"relays":[]}`,
 			gasLimit:       10000000,
 		},
 	}
