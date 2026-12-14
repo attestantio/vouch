@@ -17,6 +17,7 @@ import (
 	"context"
 
 	eth2client "github.com/attestantio/go-eth2-client"
+	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/attestantio/vouch/services/accountmanager"
 	"github.com/attestantio/vouch/services/blockrelay"
 	"github.com/attestantio/vouch/services/chaintime"
@@ -31,7 +32,9 @@ type Service struct {
 	chainTimeService               chaintime.Service
 	validatingAccountsProvider     accountmanager.ValidatingAccountsProvider
 	executionConfigProvider        blockrelay.ExecutionConfigProvider
+	gloasExecutionConfigProvider   blockrelay.ExecutionConfigProvider
 	proposalPreparationsSubmitters []eth2client.ProposalPreparationsSubmitter
+	gloasForkEpoch                 phase0.Epoch
 }
 
 // New creates a new proposal preparer.
@@ -57,6 +60,8 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 		validatingAccountsProvider:     parameters.validatingAccountsProvider,
 		proposalPreparationsSubmitters: parameters.proposalPreparationsSubmitters,
 		executionConfigProvider:        parameters.executionConfigProvider,
+		gloasExecutionConfigProvider:   parameters.gloasExecutionConfigProvider,
+		gloasForkEpoch:                 parameters.gloasForkEpoch,
 	}
 
 	return s, nil

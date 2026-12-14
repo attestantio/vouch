@@ -1,4 +1,4 @@
-// Copyright © 2020, 2024 Attestant Limited.
+// Copyright © 2020 - 2026 Attestant Limited.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -17,6 +17,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/attestantio/vouch/services/chaintime"
 	"github.com/attestantio/vouch/util"
 	"github.com/pkg/errors"
 	"go.opentelemetry.io/otel"
@@ -67,4 +68,35 @@ func (s *Service) prepareProposals(ctx context.Context) {
 	}
 
 	s.log.Trace().Dur("elapsed", time.Since(started)).Msg("Prepared proposals")
+}
+
+// scheduleGloasForkPreparation schedules a one-off preparation of proposals for halfway through the last slot before
+// the Gloas fork.  The regular preparation runs three-quarters through each epoch, so the last one before the fork
+// still uses the pre-Gloas configuration; this one lets the proposals of the first Gloas slots start from the Gloas
+// configuration.
+func (s *Service) scheduleGloasForkPreparation(ctx context.Context) error {
+	if s.gloasForkEpoch == chaintime.FarFutureEpoch || s.gloasForkEpoch == 0 {
+		// Gloas is not scheduled, or the chain starts with it and there is no slot before it.
+		return nil
+	}
+
+	lastSlot := s.chainTimeService.FirstSlotOfEpoch(s.gloasForkEpoch) - 1
+	startOfLastSlot := s.chainTimeService.StartOfSlot(lastSlot)
+	slotDuration := s.chainTimeService.StartOfSlot(lastSlot + 1).Sub(startOfLastSlot)
+	runtime := startOfLastSlot.Add(slotDuration / 2)
+	if !runtime.After(time.Now()) {
+		// Too late; the preparation that Vouch makes when it starts is already using the Gloas configuration.
+		return nil
+	}
+
+	if err := s.scheduler.ScheduleJob(ctx,
+		"Prepare proposals",
+		"Prepare proposals before Gloas fork",
+		runtime,
+		s.prepareProposals,
+	); err != nil {
+		return errors.Wrap(err, "failed to schedule proposals preparation for the Gloas fork")
+	}
+
+	return nil
 }
