@@ -267,6 +267,9 @@ strategies:
     beacon-node-addresses: ['localhost:4000', 'localhost:5051', 'localhost:5052']
 
 # blockrelay provides information about working with local execution clients and remote relays for block proposals.
+# It applies until the Gloas fork.  A Vouch that starts at or after the Gloas fork epoch does not start the block relay,
+# and a Vouch that is running when the fork passes stops fetching this configuration and submitting validator
+# registrations at the fork epoch.  From Gloas the execution configuration comes from builderconfig, below.
 blockrelay:
   # config is a URL that contains the configuration file for carrying out auctions.  Each validator can have a different
   # set of relays, a different fee recipient, and a different gas limit if required.  Details about the format of this file
@@ -274,15 +277,17 @@ blockrelay:
   config:
     url: 'file:///home/vouch/config.json'
   # fallback-fee-recipient is used for validators that do not have a value provided by the configuration above.
+  # It is required, unless Vouch starts at or after the Gloas fork epoch.
   fallback-fee-recipient: '0x0000000000000000000000000000000000000001'
   # fallback-gas-limit is used for validators that do not have a value provided by the configuration above.
-  fallback-gas-limit: 30000000
+  # Defaults to 60000000.
+  fallback-gas-limit: 60000000
   # If log-results is true then the results of each block auction will be written to the logs.  Output will include each
   # participating relay, the bid provided, and if the bid was selected for use by Vouch.
   log-results: true
   # builder-configs contain specific configurations for different builders, with each builder defined by its public key.
   # They apply only to pre-Gloas relay auctions and have no effect from Gloas onwards.  They are unrelated to the
-  # top-level builderconfig key, which holds the Gloas ePBS fallbacks.
+  # top-level builderconfig key, which holds the Gloas execution configuration.
   # The base score for each bid is the value to the proposer, in wei.  The final score is calculated by adding
   # the 'offset' value for the specific builder, and then multiplying by the percentage of 'factor' value. For example,
   # if the base value is 1000, the offset is 10 and the factor is 110 then the final score is (1000+10)*110/100 = 1111.  If the
@@ -298,16 +303,36 @@ blockrelay:
       # With a factor of 0 bids from this builder will be ignored.
       factor: 0
 
-# builderconfig provides fallback Gloas ePBS values for validators that do not have them in the execution configuration.
-# Vouch sends these values to the beacon node, which runs the auction from Gloas onwards.  Despite the similar name it is
-# unrelated to blockrelay.builder-configs, which scores relay bids by builder public key before Gloas only.  Neither key
-# reads the other.
+# builderconfig provides the execution configuration from the Gloas fork: where to fetch it, and fallback values for
+# validators that do not have them in it.  It applies to every Gloas proposal, including those built by the local execution
+# client.  Despite the similar name it is unrelated to blockrelay.builder-configs, which scores relay bids by builder public key
+# before Gloas only.  Neither key reads the other.
+# The config keys, fallback-fee-recipient and log-results take the value of the same key under blockrelay when they are not
+# set here, so a configuration that only has blockrelay keys works unchanged.  The numeric fallback keys have defaults of
+# their own.  An empty value is a value: it does not take the blockrelay one.
 builderconfig:
+  # config is a URL that contains the execution configuration for Gloas.  If it is not set, blockrelay.config.url is used.
+  # An empty URL means that there is no configuration to fetch, and only the fallback values apply.
+  config:
+    url: 'file:///home/vouch/gloas-config.json'
+    # client-cert and client-key are a pair: set both, or neither to use the pair under blockrelay.config.
+    client-cert: 'file:///home/vouch/certs/my-client.crt'
+    client-key: 'file:///home/vouch/certs/my-client.key'
+    # ca-cert is set independently of the pair.  If it is not set, blockrelay.config.ca-cert is used.
+    ca-cert: 'file:///home/vouch/certs/ca.crt'
+  # fallback-fee-recipient is used for validators that do not have a value provided by the configuration above.
+  # It is required when the chain schedules Gloas.  If it is not set, blockrelay.fallback-fee-recipient is used.
+  fallback-fee-recipient: '0x0000000000000000000000000000000000000001'
+  # fallback-gas-limit is used for validators that do not have a value provided by the configuration above.
+  # Defaults to 200000000, and never takes the value of blockrelay.fallback-gas-limit.
+  fallback-gas-limit: 200000000
   # fallback-min-bid is the minimum P2P bid, in Gwei.  Defaults to 0.
   fallback-min-bid: 0
   # fallback-builder-boost-factor is the builder boost factor percentage.  Defaults to 100; 0 prefers the local build.
   # beaconblockproposer.builder-boost-factor is not used from Gloas onwards and is not a fallback for this value.
   fallback-builder-boost-factor: 100
+  # log-results is read from blockrelay.log-results if it is not set here.  It has no effect yet.
+  log-results: true
 
 # builderclient provides timeout configuration for builder/relay communication.
 # Vouch communicates with MEV-boost relays for validator registration, bid fetching, and block unblinding.
@@ -444,6 +469,7 @@ Modules levels are used for each module, overriding the global log level. The av
 - **attester** attesting to blocks
 - **beaconcommitteesubscriber** subscribing to beacon committees
 - **beaconblockproposer** proposing beacon blocks
+- **builderconfig** obtaining the execution configuration that applies from Gloas
 - **chaintime** calculations for time on the blockchain (start of slot, first slot in an epoch _etc._)
 - **controller** control of which jobs occur when
 - **graffiti** provision of graffiti for proposed blocks
