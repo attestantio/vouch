@@ -340,7 +340,6 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 	}
 	// A configuration that sets min_value, which Gloas ignores, and nothing else.
 	const config = `{"version":2,"min_value":"0.1"}`
-	const warning = "Execution configuration min_value is ignored for Gloas proposals; set epbs_builder_config.min_bid instead"
 
 	tests := []struct {
 		name  string
@@ -388,7 +387,7 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 				"https://config.example/proposers",
 			}, majordomo.keys)
 			require.Equal(t, []string{test.job}, jobs.names)
-			require.Equal(t, test.warns, capture.HasLog(map[string]any{"message": warning}))
+			require.Equal(t, test.warns, capture.HasLog(map[string]any{"message": minValueWarning}))
 
 			// What the configuration does not say comes from the fallbacks.
 			proposerConfig, err := provider.ProposerConfig(ctx, newTestAccount(t), phase0.BLSPubKey{})
@@ -446,6 +445,41 @@ func TestStartExecutionConfigFetcherFailure(t *testing.T) {
 			}
 		})
 	}
+}
+
+// minValueWarning is the warning for a configuration that has a min_value, which Gloas ignores.
+const minValueWarning = "Execution configuration min_value is ignored for Gloas proposals; set epbs_builder_config.min_bid instead"
+
+// TestStartExecutionConfigFetchersWarning shows that of the fetchers for the check of a proposer configuration only the
+// builder configuration warns of a min_value, which the block relay still uses.
+func TestStartExecutionConfigFetchersWarning(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	viper.Set("builderconfig.log-level", "trace")
+	viper.Set("relay.log-level", "trace")
+	capture := logger.NewLogCapture()
+
+	source := &executionConfigSource{
+		configURL: "https://config.example/proposers",
+		fallbacks: beaconblockproposer.Fallbacks{FeeRecipient: bellatrix.ExecutionAddress{0x04}, GasLimit: 1},
+	}
+	_, err := startExecutionConfigFetchers(context.Background(),
+		&fetchRecorder{config: `{"version":2,"min_value":"0.1"}`},
+		nullmetrics.New(),
+		&jobRecorder{},
+		newTestChainTime(t),
+		mockaccountmanager.NewValidatingAccountsProvider(),
+		200,
+		&executionConfigSources{blockRelay: source, builderConfig: source})
+	require.NoError(t, err)
+
+	var names []any
+	for _, entry := range capture.Entries() {
+		if entry["message"] == minValueWarning {
+			names = append(names, entry["name"])
+		}
+	}
+	require.Equal(t, []any{"builderconfig"}, names)
 }
 
 // TestStartExecutionConfigFetchersFailure shows that the fetchers for the check of a proposer configuration say which
