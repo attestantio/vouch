@@ -32,14 +32,10 @@ import (
 	"github.com/attestantio/vouch/services/beaconblockproposer"
 	"github.com/attestantio/vouch/services/chaintime"
 	nullmetrics "github.com/attestantio/vouch/services/metrics/null"
+	"github.com/attestantio/vouch/testutil"
 	"github.com/attestantio/vouch/util"
 	"github.com/rs/zerolog"
-	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
-	e2types "github.com/wealdtech/go-eth2-types/v2"
-	keystorev4 "github.com/wealdtech/go-eth2-wallet-encryptor-keystorev4"
-	nd "github.com/wealdtech/go-eth2-wallet-nd/v2"
-	scratch "github.com/wealdtech/go-eth2-wallet-store-scratch"
 	e2wtypes "github.com/wealdtech/go-eth2-wallet-types/v2"
 	"golang.org/x/sync/semaphore"
 )
@@ -146,14 +142,16 @@ type registrationsFixture struct {
 	onRelayRequest func()
 }
 
+// newRegistrationsFixture builds the service as a struct literal, not through New.  New builds its own relay
+// fetcher, so the counting execution configuration provider and its hook could not be installed, and it starts a
+// registration goroutine of its own, which would count against the figures that the tests check.  Replacing the
+// fields of a service that New built would race with that goroutine.
 func newRegistrationsFixture(t *testing.T, currentEpoch phase0.Epoch, forkEpoch phase0.Epoch) *registrationsFixture {
 	t.Helper()
-	ctx := context.Background()
 
 	// The relay client takes its timeout from the configuration, which Vouch fills with defaults when it starts.
-	viper.Reset()
+	testutil.IsolateViper(t)
 	util.SetBuilderClientTimeoutDefaults()
-	t.Cleanup(viper.Reset)
 
 	f := &registrationsFixture{
 		chainTime:  &epochChainTime{},
@@ -172,14 +170,9 @@ func newRegistrationsFixture(t *testing.T, currentEpoch phase0.Epoch, forkEpoch 
 	t.Cleanup(relay.Close)
 	f.config = &countingRelayConfig{relay: relay.URL}
 
-	require.NoError(t, e2types.InitBLS())
-	wallet, err := nd.CreateWallet(ctx, "Test wallet", scratch.New(), keystorev4.New())
+	accounts, err := testutil.CreateTestWalletAndAccounts([]phase0.ValidatorIndex{1}, testutil.TestAccountKey)
 	require.NoError(t, err)
-	require.NoError(t, wallet.(e2wtypes.WalletLocker).Unlock(ctx, nil))
-	key, err := e2types.GenerateBLSPrivateKey()
-	require.NoError(t, err)
-	f.account, err = wallet.(e2wtypes.WalletAccountImporter).ImportAccount(ctx, "Interop 0", key.Marshal(), []byte("pass"))
-	require.NoError(t, err)
+	f.account = accounts[1]
 	f.accounts = &countingAccounts{ValidatingAccountsProvider: mockaccountmanager.NewValidatingAccountsProvider()}
 	f.accounts.AddAccount(1, f.account)
 
