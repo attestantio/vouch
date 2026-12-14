@@ -15,6 +15,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -95,13 +96,17 @@ func (m *fetchRecorder) Fetch(_ context.Context, key string) ([]byte, error) {
 	return []byte(m.config), nil
 }
 
-// jobRecorder is a scheduler that keeps the names of the periodic jobs that it is given.
+// jobRecorder is a scheduler that keeps the names of the periodic jobs that it is given, or returns err if it is set.
 type jobRecorder struct {
 	scheduler.Service
+	err   error
 	names []string
 }
 
 func (s *jobRecorder) SchedulePeriodicJob(_ context.Context, _ string, name string, _ scheduler.RuntimeFunc, _ scheduler.JobFunc) error {
+	if s.err != nil {
+		return s.err
+	}
 	s.names = append(s.names, name)
 
 	return nil
@@ -198,17 +203,51 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 	}
 }
 
-// TestStartExecutionConfigFetcherFailure shows that a fetcher that cannot start says which one.
+// TestStartExecutionConfigFetcherFailure shows that a fetcher that cannot start says which one, and why.
 func TestStartExecutionConfigFetcherFailure(t *testing.T) {
-	// Without a fee recipient the fetcher has no fallback.
-	_, err := startBuilderConfig(context.Background(),
-		&fetchRecorder{},
-		nullmetrics.New(),
-		&jobRecorder{},
-		newTestChainTime(t),
-		mockaccountmanager.NewValidatingAccountsProvider(),
-		&executionConfigSource{fallbacks: beaconblockproposer.Fallbacks{GasLimit: 1}})
-	require.EqualError(t, err, "failed to start builderconfig execution configuration: problem with parameters: no fallback fee recipient specified")
+	errScheduler := errors.New("scheduler failed")
+
+	tests := []struct {
+		name      string
+		source    *executionConfigSource
+		scheduler *jobRecorder
+		err       string
+		cause     error
+	}{
+		{
+			// Without a fee recipient the fetcher has no fallback.
+			name:      "NoFallbackFeeRecipient",
+			source:    &executionConfigSource{fallbacks: beaconblockproposer.Fallbacks{GasLimit: 1}},
+			scheduler: &jobRecorder{},
+			err:       "failed to start builderconfig execution configuration: problem with parameters: no fallback fee recipient specified",
+		},
+		{
+			name: "SchedulerFails",
+			source: &executionConfigSource{fallbacks: beaconblockproposer.Fallbacks{
+				FeeRecipient: bellatrix.ExecutionAddress{0x01},
+				GasLimit:     1,
+			}},
+			scheduler: &jobRecorder{err: errScheduler},
+			err:       "failed to start builderconfig execution configuration: failed to start execution config fetcher: scheduler failed",
+			cause:     errScheduler,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := startBuilderConfig(context.Background(),
+				&fetchRecorder{},
+				nullmetrics.New(),
+				test.scheduler,
+				newTestChainTime(t),
+				mockaccountmanager.NewValidatingAccountsProvider(),
+				test.source)
+			require.EqualError(t, err, test.err)
+			if test.cause != nil {
+				require.ErrorIs(t, err, test.cause)
+			}
+		})
+	}
 }
 
 // TestExecutionConfigSettingsToProposerConfigs shows what the settings of a Vouch that runs on both sides of the

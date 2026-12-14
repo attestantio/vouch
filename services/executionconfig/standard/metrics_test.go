@@ -153,3 +153,74 @@ func TestMetricsFailedAccounts(t *testing.T) {
 	require.InDelta(t, 1, counterValue(t, "vouch_accountsfailing_execution_config_total", "failed"), 0)
 	require.InDelta(t, 0, counterValue(t, "vouch_accountsfailing_execution_config_total", "succeeded"), 0)
 }
+
+// TestMetricsRegistrationFailure shows that an instance does not start if its metrics cannot be registered, as
+// when other metrics of the same name are registered with a different description.
+func TestMetricsRegistrationFailure(t *testing.T) {
+	ctx := context.Background()
+	monitor := newPrometheusMonitor(t)
+
+	tests := []struct {
+		name      string
+		collector prometheus.Collector
+	}{
+		{
+			name: "clashingcounter",
+			collector: prometheus.NewCounterVec(prometheus.CounterOpts{
+				Namespace: "vouch",
+				Subsystem: "clashingcounter_execution_config",
+				Name:      "total",
+				Help:      "Not the help of the execution configuration service",
+			}, []string{"result"}),
+		},
+		{
+			name: "clashingtimer",
+			collector: prometheus.NewHistogram(prometheus.HistogramOpts{
+				Namespace: "vouch",
+				Subsystem: "clashingtimer_execution_config",
+				Name:      "duration_seconds",
+				Help:      "Not the help of the execution configuration service",
+			}),
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			require.NoError(t, prometheus.Register(test.collector))
+			t.Cleanup(func() { prometheus.Unregister(test.collector) })
+
+			params := newGoodParams()
+			params.name = test.name
+			params.monitor = monitor
+			_, err := standard.New(ctx, params.options()...)
+			require.ErrorContains(t, err, "failed to register metrics: a previously registered descriptor")
+		})
+	}
+}
+
+// TestMetricsBuckets shows the buckets of the duration metric, as documented: increments of 0.1 seconds up to 4 seconds.
+func TestMetricsBuckets(t *testing.T) {
+	params := newGoodParams()
+	params.name = "buckets"
+	params.monitor = newPrometheusMonitor(t)
+	_, err := standard.New(context.Background(), params.options()...)
+	require.NoError(t, err)
+
+	families, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	var bounds []float64
+	for _, family := range families {
+		if family.GetName() != "vouch_buckets_execution_config_duration_seconds" {
+			continue
+		}
+		for _, bucket := range family.GetMetric()[0].GetHistogram().GetBucket() {
+			bounds = append(bounds, bucket.GetUpperBound())
+		}
+	}
+
+	expected := make([]float64, 40)
+	for i := range expected {
+		expected[i] = float64(i+1) / 10
+	}
+	require.InDeltaSlice(t, expected, bounds, 1e-9)
+}

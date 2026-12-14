@@ -15,6 +15,7 @@ package standard_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -389,6 +390,27 @@ func TestService(t *testing.T) {
 				standard.WithReleaseVersion("test"),
 			},
 			err: "problem with parameters: no builder bid provider specified",
+		},
+		{
+			name: "ExecutionConfigurationFailsToStart",
+			params: []standard.Parameter{
+				standard.WithLogLevel(zerolog.Disabled),
+				standard.WithMonitor(monitor),
+				standard.WithMajordomo(majordomoSvc),
+				standard.WithScheduler(&recordingScheduler{err: errors.New("scheduler failed")}),
+				standard.WithListenAddress(listenAddress),
+				standard.WithChainTime(chainTime),
+				standard.WithConfigURL(configURL),
+				standard.WithFallbackFeeRecipient(fallbackFeeRecipient),
+				standard.WithFallbackGasLimit(fallbackGasLimit),
+				standard.WithAccountsProvider(mockAccountsProvider),
+				standard.WithValidatorsProvider(mockValidatorsProvider),
+				standard.WithValidatingAccountsProvider(mockValidatingAccountsProvider),
+				standard.WithValidatorRegistrationSigner(mockSigner),
+				standard.WithReleaseVersion("test"),
+				standard.WithBuilderBidProvider(builderBidProvider),
+			},
+			err: "failed to start execution configuration: failed to start execution config fetcher: scheduler failed",
 		},
 		{
 			name: "Good",
