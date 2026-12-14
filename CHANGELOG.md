@@ -8,9 +8,10 @@ dev:
   - prepare proposals from the builderconfig execution configuration from the last slot before the gloas fork, with an extra preparation halfway through that slot
   - do not count a 410 answer to proposal preparations from a beacon node as a failure
   - print {"blockrelay":...,"builderconfig":...} from --proposer-config-check, leaving out the source Vouch does not use, and show gas_limit in each proposer configuration
+  - start only the execution configuration for --proposer-config-check, rather than the block relay with its listener, the signer and the cache
   - name the key in fallback fee recipient errors
   - add vouch_builderconfig_execution_config_total and vouch_builderconfig_execution_config_duration_seconds metrics
-  - log relay execution configuration fetches as service executionconfig name relay, rather than service blockrelay
+  - log relay execution configuration fetches as service executionconfig name relay, rather than service blockrelay, and name its scheduler job "Fetch relay execution configuration"
   - fix the block relay auction returning on error with the execution configuration lock held, and validator registrations reading the execution configuration without it
 
 1.14.0-beta.1:
