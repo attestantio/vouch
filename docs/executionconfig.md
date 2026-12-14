@@ -54,6 +54,7 @@ builderconfig:
     client-cert: 'file:///home/vouch/certs/my-client.crt'
     client-key: 'file:///home/vouch/certs/my-client.key'
     ca-cert: 'file:///home/vouch/certs/ca.crt'
+  timeout: '5s'
   log-results: true
 ```
 
@@ -64,6 +65,7 @@ Every key is optional, as long as the chain schedules Gloas and a fallback fee r
 - `fallback-min-bid` is the minimum P2P bid, in Gwei. It defaults to `0`.
 - `fallback-builder-boost-factor` is the boost factor percentage. It defaults to `100`. An explicit `0` is honoured.
 - `config.url`, `config.client-cert`, `config.client-key` and `config.ca-cert` say where to fetch the execution configuration for Gloas from, in the way that the same keys under `blockrelay` do for the configuration before it. Each one that is not set takes the value of the same key under `blockrelay`, so a Vouch that has only `blockrelay` reads the same configuration on both sides of the fork. A separate URL is for when one configuration cannot serve both sides of the fork: a server that always returns a top-level `gas_limit` that suits the relays, for example, would also set the gas limit for Gloas.
+- `timeout` is the longest that a fetch of the execution configuration can take, including the first fetch that Vouch makes and waits for at startup. It defaults to `5s`, and never takes a value from `blockrelay`. It must be positive: `0` takes the top-level `timeout`, and Vouch refuses to start if the timeout that results is not positive. A fetch that takes longer fails like any other: the first one leaves only the fallback values, and a later one keeps the configuration that was fetched before. It limits the requests for the certificates and the key as well as the one for the configuration.
 - `log-results` takes the value of `blockrelay.log-results` if it is not set. It currently has no effect, as the beacon node runs the Gloas auction and Vouch has no results to log.
 
 Some of these keys are read in ways that are worth knowing:
@@ -71,7 +73,7 @@ Some of these keys are read in ways that are worth knowing:
 - The client certificate and key are a pair. If only one of `builderconfig.config.client-cert` and `builderconfig.config.client-key` is set Vouch refuses to start, with an error that names both keys. If neither is set the pair of `blockrelay.config` is used. `builderconfig.config.ca-cert` is set independently of the pair.
 - A key that is set to an empty value has a value, and does not take the one from `blockrelay`. `builderconfig.config.url: ''` means that there is no URL and only the fallback values apply, even if `blockrelay.config.url` is set. An environment variable that is empty counts as not set, so this needs the configuration file.
 - Environment variables work as they do for the other keys, for example `VOUCH_BUILDERCONFIG_CONFIG_URL`, and the module log level is `builderconfig.log-level`.
-- Vouch refuses to start if `fallback-gas-limit`, `fallback-min-bid` or `fallback-builder-boost-factor` is not a non-negative integer. A value such as `-1`, `"90%"` or `0.01` is an error rather than `0`. These numbers and the client certificate pair are checked whether or not the chain schedules Gloas.
+- Vouch refuses to start if `fallback-gas-limit`, `fallback-min-bid` or `fallback-builder-boost-factor` is not a non-negative integer. A value such as `-1`, `"90%"` or `0.01` is an error rather than `0`. These numbers, `timeout` and the client certificate pair are checked whether or not the chain schedules Gloas.
 - `fallback-fee-recipient` must be an address of 20 bytes that is not zero, and is required when the chain schedules Gloas. An error for it names the key that the value came from: `builderconfig.fallback-fee-recipient`, or `blockrelay.fallback-fee-recipient` when it was inherited.
 - The settings are read once at startup.
 
@@ -87,7 +89,7 @@ These values apply whenever the execution configuration does not supply its own:
 | Vouch starts at or after the fork | The block relay does not start: Vouch does not listen on `blockrelay.listen-address`, submit registrations or fetch the relay configuration. `builderconfig` serves everything. |
 | The chain does not schedule Gloas | `blockrelay` serves everything, and `builderconfig` is not fetched. |
 
-When the chain schedules Gloas, Vouch fetches the `builderconfig` execution configuration from the start, alongside the `blockrelay` one, so that it is ready before the fork.
+When the chain schedules Gloas, Vouch fetches the `builderconfig` execution configuration from the start, alongside the `blockrelay` one, so that it is ready before the fork. Vouch waits for the first fetch before it goes on, and `builderconfig.timeout` limits how long it waits.
 
 Vouch keeps sending proposal preparations after the fork, as some beacon nodes still take the fee recipient of a self-build Gloas proposal from them. A beacon node that has dropped the route answers `410 Gone`, which Vouch logs at debug level and does not count as a failure; the other nodes are still sent the preparations.
 

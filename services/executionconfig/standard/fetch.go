@@ -99,6 +99,13 @@ func (s *Service) obtain(ctx context.Context,
 ) {
 	s.log.Trace().Msg("Obtaining execution configuration")
 
+	// The deadline is on the context that majordomo is given, so that its confidants honour it.
+	if s.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.timeout)
+		defer cancel()
+	}
+
 	var res []byte
 	var err error
 	if !strings.HasPrefix(s.configURL, "http") {

@@ -148,6 +148,9 @@ type majordomoCall struct {
 	clientCert any
 	clientKey  any
 	caCert     any
+	// deadline is when the request has to be done, if it has to be.
+	deadline    time.Time
+	hasDeadline bool
 }
 
 // recordingMajordomo serves canned responses by key, and records the requests.
@@ -155,22 +158,26 @@ type recordingMajordomo struct {
 	mutex     sync.Mutex
 	responses map[string][]byte
 	errs      map[string]error
-	calls     []majordomoCall
+	// hanging are the keys whose requests wait for their context to end, as one to an unresponsive server does.
+	hanging map[string]bool
+	calls   []majordomoCall
 }
 
 func newRecordingMajordomo() *recordingMajordomo {
 	return &recordingMajordomo{
 		responses: make(map[string][]byte),
 		errs:      make(map[string]error),
+		hanging:   make(map[string]bool),
 	}
 }
 
-// respond sets the response to a key, clearing any error for it.
+// respond sets the response to a key, clearing any error or hang for it.
 func (m *recordingMajordomo) respond(key string, response string) {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 	m.responses[key] = []byte(response)
 	delete(m.errs, key)
+	delete(m.hanging, key)
 }
 
 // fail sets the error returned for a key.
@@ -178,6 +185,13 @@ func (m *recordingMajordomo) fail(key string, err error) {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 	m.errs[key] = err
+}
+
+// hang makes requests for a key wait until their context ends, and then return its error.
+func (m *recordingMajordomo) hang(key string) {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+	m.hanging[key] = true
 }
 
 // requests returns the number of requests made for a key.
@@ -210,22 +224,35 @@ func (m *recordingMajordomo) lastCall(t *testing.T, key string) majordomoCall {
 }
 
 func (m *recordingMajordomo) Fetch(ctx context.Context, key string) ([]byte, error) {
+	deadline, hasDeadline := ctx.Deadline()
 	m.mutex.Lock()
-	defer m.mutex.Unlock()
 	m.calls = append(m.calls, majordomoCall{
-		key:        key,
-		httpMethod: ctx.Value(&httpconfidant.HTTPMethod{}),
-		mimeType:   ctx.Value(&httpconfidant.MIMEType{}),
-		body:       ctx.Value(&httpconfidant.Body{}),
-		clientCert: ctx.Value(&httpconfidant.ClientCert{}),
-		clientKey:  ctx.Value(&httpconfidant.ClientKey{}),
-		caCert:     ctx.Value(&httpconfidant.CACert{}),
+		key:         key,
+		httpMethod:  ctx.Value(&httpconfidant.HTTPMethod{}),
+		mimeType:    ctx.Value(&httpconfidant.MIMEType{}),
+		body:        ctx.Value(&httpconfidant.Body{}),
+		clientCert:  ctx.Value(&httpconfidant.ClientCert{}),
+		clientKey:   ctx.Value(&httpconfidant.ClientKey{}),
+		caCert:      ctx.Value(&httpconfidant.CACert{}),
+		deadline:    deadline,
+		hasDeadline: hasDeadline,
 	})
-	if err, exists := m.errs[key]; exists {
+	hanging := m.hanging[key]
+	err, failing := m.errs[key]
+	response := m.responses[key]
+	m.mutex.Unlock()
+
+	// Wait without the lock, so that the test can use the double meanwhile.
+	if hanging {
+		<-ctx.Done()
+
+		return nil, ctx.Err()
+	}
+	if failing {
 		return nil, err
 	}
 
-	return m.responses[key], nil
+	return response, nil
 }
 
 // newTestAccount creates an account with a random key.

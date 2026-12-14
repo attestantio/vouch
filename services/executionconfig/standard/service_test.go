@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/attestantio/go-eth2-client/spec/bellatrix"
 	"github.com/attestantio/vouch/services/accountmanager"
@@ -43,6 +44,7 @@ type goodParams struct {
 	configURL string
 	name      string
 	logLevel  zerolog.Level
+	timeout   time.Duration
 }
 
 func newGoodParams() *goodParams {
@@ -73,6 +75,7 @@ func (p *goodParams) options() []standard.Parameter {
 		standard.WithValidatingAccountsProvider(p.accounts),
 		standard.WithConfigURL(p.configURL),
 		standard.WithFallbacks(p.fallbacks),
+		standard.WithTimeout(p.timeout),
 	}
 }
 
@@ -123,6 +126,11 @@ func TestNew(t *testing.T) {
 			err:    "problem with parameters: no fallback gas limit specified",
 		},
 		{
+			name:   "TimeoutNegative",
+			adjust: func(p *goodParams) { p.timeout = -time.Nanosecond },
+			err:    "problem with parameters: timeout must not be negative",
+		},
+		{
 			name:   "SchedulerFailing",
 			adjust: func(p *goodParams) { p.scheduler = &recordingScheduler{err: errors.New("scheduler failed")} },
 			err:    "failed to start execution config fetcher: scheduler failed",
@@ -130,6 +138,10 @@ func TestNew(t *testing.T) {
 		{
 			name:   "Good",
 			adjust: func(*goodParams) {},
+		},
+		{
+			name:   "GoodTimeout",
+			adjust: func(p *goodParams) { p.timeout = fetchTimeout },
 		},
 		{
 			// Fallback min bid and builder boost factor of 0 are valid values.

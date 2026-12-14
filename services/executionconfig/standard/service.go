@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/attestantio/vouch/services/accountmanager"
@@ -48,6 +49,8 @@ type Service struct {
 	fallbacks                  beaconblockproposer.Fallbacks
 	activeUntil                phase0.Epoch
 	warnMinValue               bool
+	// timeout is the longest that a fetch of the configuration can take.  If it is zero there is no limit.
+	timeout time.Duration
 	// executionConfig is the latest configuration fetched, or an empty one that resolves every value from the
 	// fallbacks.  It is never nil.
 	executionConfig blockrelay.ExecutionConfigurator
@@ -91,6 +94,7 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 		fallbacks:                  parameters.fallbacks,
 		activeUntil:                parameters.activeUntil,
 		warnMinValue:               parameters.warnMinValue,
+		timeout:                    parameters.timeout,
 		executionConfig:            &v2.ExecutionConfig{Version: 2},
 	}
 

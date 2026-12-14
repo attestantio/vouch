@@ -308,8 +308,8 @@ blockrelay:
 # client.  Despite the similar name it is unrelated to blockrelay.builder-configs, which scores relay bids by builder public key
 # before Gloas only.  Neither key reads the other.
 # The config keys, fallback-fee-recipient and log-results take the value of the same key under blockrelay when they are not
-# set here, so a configuration that only has blockrelay keys works unchanged.  The numeric fallback keys have defaults of
-# their own.  An empty value is a value: it does not take the blockrelay one.
+# set here, so a configuration that only has blockrelay keys works unchanged.  The numeric fallback keys and timeout have
+# defaults of their own.  An empty value is a value: it does not take the blockrelay one.
 builderconfig:
   # config is a URL that contains the execution configuration for Gloas.  If it is not set, blockrelay.config.url is used.
   # An empty URL means that there is no configuration to fetch, and only the fallback values apply.
@@ -320,6 +320,10 @@ builderconfig:
     client-key: 'file:///home/vouch/certs/my-client.key'
     # ca-cert is set independently of the pair.  If it is not set, blockrelay.config.ca-cert is used.
     ca-cert: 'file:///home/vouch/certs/ca.crt'
+  # timeout is the longest that a fetch of the execution configuration can take, including the first fetch that Vouch makes
+  # and waits for at startup.  A fetch that takes longer fails like any other: the first leaves only the fallback values, and a
+  # later one keeps the configuration that was fetched before.  Defaults to 5s.
+  timeout: '5s'
   # fallback-fee-recipient is used for validators that do not have a value provided by the configuration above.
   # It is required when the chain schedules Gloas.  If it is not set, blockrelay.fallback-fee-recipient is used.
   fallback-fee-recipient: '0x0000000000000000000000000000000000000001'
