@@ -31,7 +31,7 @@ type fetchMetrics struct {
 // newFetchMetrics creates and registers the metrics for the named instance.  It returns nil if the
 // monitor does not present prometheus metrics.
 func newFetchMetrics(monitor metrics.Service, name string) (*fetchMetrics, error) {
-	if monitor == nil || monitor.Presenter() != "prometheus" {
+	if monitor.Presenter() != "prometheus" {
 		return nil, nil
 	}
 

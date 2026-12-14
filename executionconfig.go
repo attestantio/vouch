@@ -198,21 +198,20 @@ func builderConfigClientPair() (string, string, error) {
 
 // feeRecipientSetting returns the named setting as a fee recipient, which cannot be missing or zero.
 func feeRecipientSetting(key string) (bellatrix.ExecutionAddress, error) {
-	var feeRecipient bellatrix.ExecutionAddress
-
 	data, err := hex.DecodeString(strings.TrimPrefix(viper.GetString(key), "0x"))
 	if err != nil {
-		return feeRecipient, fmt.Errorf("%s: invalid fallback fee recipient", key)
+		return bellatrix.ExecutionAddress{}, fmt.Errorf("%s: invalid fallback fee recipient", key)
 	}
 	if len(data) == 0 {
-		return feeRecipient, fmt.Errorf("%s: no fallback fee recipient supplied", key)
+		return bellatrix.ExecutionAddress{}, fmt.Errorf("%s: no fallback fee recipient supplied", key)
 	}
+	var feeRecipient bellatrix.ExecutionAddress
 	if len(data) != len(feeRecipient) {
-		return feeRecipient, fmt.Errorf("%s: incorrect length for fallback fee recipient", key)
+		return bellatrix.ExecutionAddress{}, fmt.Errorf("%s: incorrect length for fallback fee recipient", key)
 	}
 	copy(feeRecipient[:], data)
 	if feeRecipient.IsZero() {
-		return feeRecipient, fmt.Errorf("%s: fee recipient supplied is zero", key)
+		return bellatrix.ExecutionAddress{}, fmt.Errorf("%s: fee recipient supplied is zero", key)
 	}
 
 	return feeRecipient, nil
