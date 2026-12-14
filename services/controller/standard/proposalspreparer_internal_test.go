@@ -170,6 +170,21 @@ func (p *markedPreparer) markedCount() int {
 	return p.marked
 }
 
+// newForkChainTime returns a spec provider and the chain time that it gives, for a chain with the given fork epochs.
+func newForkChainTime(t *testing.T, genesis time.Time, epochs map[string]uint64) (*forkSpecProvider, *standardchaintime.Service) {
+	t.Helper()
+
+	specProvider := &forkSpecProvider{SpecProvider: mock.NewSpecProvider(), epochs: epochs}
+	chainTime, err := standardchaintime.New(context.Background(),
+		standardchaintime.WithLogLevel(zerolog.Disabled),
+		standardchaintime.WithGenesisProvider(mock.NewGenesisProvider(genesis)),
+		standardchaintime.WithSpecProvider(specProvider),
+	)
+	require.NoError(t, err)
+
+	return specProvider, chainTime
+}
+
 // TestNewSchedulesGloasForkPreparation shows that the controller schedules the preparation when it starts, and
 // that the job prepares proposals.
 func TestNewSchedulesGloasForkPreparation(t *testing.T) {
@@ -198,13 +213,7 @@ func TestNewSchedulesGloasForkPreparation(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			genesis := time.Now()
-			specProvider := &forkSpecProvider{SpecProvider: mock.NewSpecProvider(), epochs: test.epochs}
-			chainTime, err := standardchaintime.New(ctx,
-				standardchaintime.WithLogLevel(zerolog.Disabled),
-				standardchaintime.WithGenesisProvider(mock.NewGenesisProvider(genesis)),
-				standardchaintime.WithSpecProvider(specProvider),
-			)
-			require.NoError(t, err)
+			specProvider, chainTime := newForkChainTime(t, genesis, test.epochs)
 			recorder := &recordingScheduler{}
 			preparer := &markedPreparer{}
 
@@ -228,4 +237,18 @@ func TestNewSchedulesGloasForkPreparation(t *testing.T) {
 			require.Equal(t, 1, preparer.markedCount())
 		})
 	}
+}
+
+// TestNewFailsWhenGloasForkPreparationCannotBeScheduled shows that the controller does not start if the preparation
+// for the Gloas fork cannot be scheduled.
+func TestNewFailsWhenGloasForkPreparationCannotBeScheduled(t *testing.T) {
+	specProvider, chainTime := newForkChainTime(t, time.Now(), map[string]uint64{"BELLATRIX_FORK_EPOCH": 0, "GLOAS_FORK_EPOCH": 10})
+
+	err := tryNewProposerPreferencesController(t, &recordingEventsProvider{},
+		WithSpecProvider(specProvider),
+		WithChainTimeService(chainTime),
+		WithScheduler(&recordingScheduler{err: errors.New("scheduler failed")}),
+		WithProposalsPreparer(&markedPreparer{}),
+	)
+	require.EqualError(t, err, "failed to start controller tickers: failed to schedule proposals preparation for the Gloas fork: scheduler failed")
 }

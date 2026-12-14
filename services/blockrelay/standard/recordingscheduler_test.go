@@ -23,6 +23,8 @@ import (
 
 // recordingScheduler keeps the periodic jobs it is given, by name, so that a test can run them on demand.
 type recordingScheduler struct {
+	// err is returned instead of scheduling a periodic job, if it is set.
+	err   error
 	mutex sync.Mutex
 	jobs  map[string]scheduler.JobFunc
 }
@@ -46,6 +48,9 @@ func (*recordingScheduler) ScheduleJob(context.Context, string, string, time.Tim
 func (s *recordingScheduler) SchedulePeriodicJob(_ context.Context, _ string, name string, _ scheduler.RuntimeFunc, job scheduler.JobFunc) error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
+	if s.err != nil {
+		return s.err
+	}
 	if _, exists := s.jobs[name]; exists {
 		return scheduler.ErrJobAlreadyExists
 	}
