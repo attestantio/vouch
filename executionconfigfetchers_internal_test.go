@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/attestantio/go-block-relay/services/blockauctioneer"
@@ -38,6 +39,7 @@ import (
 	standardproposalpreparer "github.com/attestantio/vouch/services/proposalpreparer/standard"
 	"github.com/attestantio/vouch/services/scheduler"
 	"github.com/attestantio/vouch/testing/logger"
+	"github.com/attestantio/vouch/testutil"
 	"github.com/attestantio/vouch/util"
 	"github.com/rs/zerolog"
 	"github.com/spf13/viper"
@@ -85,12 +87,10 @@ func TestExecutionConfigProviders(t *testing.T) {
 }
 
 // TestProposalPreparerParameters shows which provider of the execution configuration a proposal preparer is given
-// for what it prepares now: the block relay until the Gloas fork, and the builder configuration from it.
+// for what it prepares now: the block relay until the Gloas fork, and the builder configuration from it.  The tests run
+// in a bubble, where the time stands still, so that the chain is at the same epoch for as long as a test takes.
 func TestProposalPreparerParameters(t *testing.T) {
 	ctx := context.Background()
-	// A chain that is 500 epochs old.
-	chainTime := newTestChainTimeAt(t, time.Now().Add(-500*32*12*time.Second))
-	require.EqualValues(t, 500, chainTime.CurrentEpoch())
 
 	tests := []struct {
 		name          string
@@ -110,32 +110,38 @@ func TestProposalPreparerParameters(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			config := &beaconblockproposer.ProposerConfig{FeeRecipient: addressOf(0x01)}
-			blockRelay := &stubProvider{config: config}
-			builderConfig := &stubProvider{config: config}
-			providers := &executionConfigProviders{gloasForkEpoch: test.forkEpoch}
-			if test.blockRelay {
-				providers.blockRelay = blockRelay
-			}
-			if test.builderConfig {
-				providers.builderConfig = builderConfig
-			}
+			synctest.Test(t, func(t *testing.T) {
+				// A chain that is 500 epochs old.
+				chainTime := newTestChainTimeAt(t, time.Now().Add(-500*32*12*time.Second))
+				require.EqualValues(t, 500, chainTime.CurrentEpoch())
 
-			accounts := mockaccountmanager.NewValidatingAccountsProvider()
-			accounts.AddAccount(1, newTestAccount(t))
-			preparer, err := standardproposalpreparer.New(ctx, append([]standardproposalpreparer.Parameter{
-				standardproposalpreparer.WithLogLevel(zerolog.Disabled),
-				standardproposalpreparer.WithMonitor(nullmetrics.New()),
-				standardproposalpreparer.WithChainTimeService(chainTime),
-				standardproposalpreparer.WithValidatingAccountsProvider(accounts),
-				standardproposalpreparer.WithProposalPreparationsSubmitters([]eth2client.ProposalPreparationsSubmitter{mock.NewProposalPreparationsSubmitter()}),
-			}, providers.proposalPreparerParameters()...)...)
-			require.NoError(t, err)
+				config := &beaconblockproposer.ProposerConfig{FeeRecipient: addressOf(0x01)}
+				blockRelay := &stubProvider{config: config}
+				builderConfig := &stubProvider{config: config}
+				providers := &executionConfigProviders{gloasForkEpoch: test.forkEpoch}
+				if test.blockRelay {
+					providers.blockRelay = blockRelay
+				}
+				if test.builderConfig {
+					providers.builderConfig = builderConfig
+				}
 
-			require.NoError(t, preparer.UpdatePreparations(ctx))
+				accounts := mockaccountmanager.NewValidatingAccountsProvider()
+				accounts.AddAccount(1, newTestAccount(t))
+				preparer, err := standardproposalpreparer.New(ctx, append([]standardproposalpreparer.Parameter{
+					standardproposalpreparer.WithLogLevel(zerolog.Disabled),
+					standardproposalpreparer.WithMonitor(nullmetrics.New()),
+					standardproposalpreparer.WithChainTimeService(chainTime),
+					standardproposalpreparer.WithValidatingAccountsProvider(accounts),
+					standardproposalpreparer.WithProposalPreparationsSubmitters([]eth2client.ProposalPreparationsSubmitter{mock.NewProposalPreparationsSubmitter()}),
+				}, providers.proposalPreparerParameters()...)...)
+				require.NoError(t, err)
 
-			require.Equal(t, test.expectBuilderConfig, builderConfig.account != nil, "builder configuration asked")
-			require.Equal(t, !test.expectBuilderConfig, blockRelay.account != nil, "block relay asked")
+				require.NoError(t, preparer.UpdatePreparations(ctx))
+
+				require.Equal(t, test.expectBuilderConfig, builderConfig.account != nil, "builder configuration asked")
+				require.Equal(t, !test.expectBuilderConfig, blockRelay.account != nil, "block relay asked")
+			})
 		})
 	}
 }
@@ -347,7 +353,7 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 
 	tests := []struct {
 		name  string
-		start func(context.Context, *fetchRecorder, *jobRecorder, *executionConfigSource) (blockrelay.ExecutionConfigProvider, error)
+		start func(*testing.T, context.Context, *fetchRecorder, *jobRecorder, *executionConfigSource) (blockrelay.ExecutionConfigProvider, error)
 		job   string
 		warns bool
 		// timeout is the timeout of the source, which limits each request that the fetcher makes.
@@ -355,7 +361,7 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 	}{
 		{
 			name: "BuilderConfig",
-			start: func(ctx context.Context, majordomo *fetchRecorder, scheduler *jobRecorder, source *executionConfigSource) (blockrelay.ExecutionConfigProvider, error) {
+			start: func(t *testing.T, ctx context.Context, majordomo *fetchRecorder, scheduler *jobRecorder, source *executionConfigSource) (blockrelay.ExecutionConfigProvider, error) {
 				return startBuilderConfig(ctx, majordomo, nullmetrics.New(), scheduler, newTestChainTime(t), mockaccountmanager.NewValidatingAccountsProvider(), source)
 			},
 			job:     "Fetch builderconfig execution configuration",
@@ -364,7 +370,7 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 		},
 		{
 			name: "RelayWithoutWarning",
-			start: func(ctx context.Context, majordomo *fetchRecorder, scheduler *jobRecorder, source *executionConfigSource) (blockrelay.ExecutionConfigProvider, error) {
+			start: func(t *testing.T, ctx context.Context, majordomo *fetchRecorder, scheduler *jobRecorder, source *executionConfigSource) (blockrelay.ExecutionConfigProvider, error) {
 				return startExecutionConfigFetcher(ctx, "relay", majordomo, nullmetrics.New(), scheduler, newTestChainTime(t), mockaccountmanager.NewValidatingAccountsProvider(), source, false)
 			},
 			job: "Fetch relay execution configuration",
@@ -373,8 +379,7 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			viper.Reset()
-			t.Cleanup(viper.Reset)
+			testutil.IsolateViper(t)
 			// A fetcher takes the log level of the module that has its name.
 			viper.Set("builderconfig.log-level", "trace")
 			viper.Set("relay.log-level", "trace")
@@ -383,7 +388,7 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 			jobs := &jobRecorder{}
 
 			before := time.Now()
-			provider, err := test.start(ctx, majordomo, jobs, withTimeout(source, test.timeout))
+			provider, err := test.start(t, ctx, majordomo, jobs, withTimeout(source, test.timeout))
 			after := time.Now()
 			require.NoError(t, err)
 
@@ -470,8 +475,7 @@ const minValueWarning = "Execution configuration min_value is ignored for Gloas 
 // TestStartExecutionConfigFetchersWarning shows that of the fetchers for the check of a proposer configuration only the
 // builder configuration warns of a min_value, which the block relay still uses.
 func TestStartExecutionConfigFetchersWarning(t *testing.T) {
-	viper.Reset()
-	t.Cleanup(viper.Reset)
+	testutil.IsolateViper(t)
 	viper.Set("builderconfig.log-level", "trace")
 	viper.Set("relay.log-level", "trace")
 	capture := logger.NewLogCapture()
@@ -489,13 +493,8 @@ func TestStartExecutionConfigFetchersWarning(t *testing.T) {
 		&executionConfigSources{blockRelay: source, builderConfig: source})
 	require.NoError(t, err)
 
-	var names []any
-	for _, entry := range capture.Entries() {
-		if entry["message"] == minValueWarning {
-			names = append(names, entry["name"])
-		}
-	}
-	require.Equal(t, []any{"builderconfig"}, names)
+	require.True(t, capture.HasLog(map[string]any{"message": minValueWarning, "name": "builderconfig"}), "builderconfig does not warn")
+	require.False(t, capture.HasLog(map[string]any{"message": minValueWarning, "name": "relay"}), "relay warns")
 }
 
 // TestStartExecutionConfigFetchersFailure shows that the fetchers for the check of a proposer configuration say which
@@ -617,8 +616,7 @@ builderconfig:
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			viper.Reset()
-			t.Cleanup(viper.Reset)
+			testutil.IsolateViper(t)
 			setExecutionConfigDefaults()
 			viper.SetConfigType("yaml")
 			require.NoError(t, viper.ReadConfig(strings.NewReader(test.yaml)))

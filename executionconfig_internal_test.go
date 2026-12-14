@@ -25,6 +25,7 @@ import (
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/attestantio/vouch/services/beaconblockproposer"
 	"github.com/attestantio/vouch/services/chaintime"
+	"github.com/attestantio/vouch/testutil"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
@@ -262,16 +263,26 @@ builderconfig:
 			}),
 		},
 		{
-			name:     "OnlyMinBidAndBoostFactorSet",
+			name:     "OnlyMinBidSet",
 			schedule: beforeFork,
 			yaml: blockRelayYAML + `
 builderconfig:
   fallback-min-bid: 7
-  fallback-builder-boost-factor: 95
 `,
 			blockRelay: blockRelaySource,
 			builderConfig: withFallbacks(inheritedBuilderConfigSource, func(f *beaconblockproposer.Fallbacks) {
 				f.MinBid = 7
+			}),
+		},
+		{
+			name:     "OnlyBoostFactorSet",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+builderconfig:
+  fallback-builder-boost-factor: 95
+`,
+			blockRelay: blockRelaySource,
+			builderConfig: withFallbacks(inheritedBuilderConfigSource, func(f *beaconblockproposer.Fallbacks) {
 				f.BuilderBoostFactor = 95
 			}),
 		},
@@ -870,8 +881,7 @@ func TestReadExecutionConfigSourcesJSON(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			viper.Reset()
-			t.Cleanup(viper.Reset)
+			testutil.IsolateViper(t)
 
 			// Find the file as fetchConfig does, from its name alone.
 			dir := t.TempDir()
