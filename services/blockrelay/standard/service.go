@@ -22,9 +22,9 @@ import (
 	apiv1 "github.com/attestantio/go-builder-client/api/v1"
 	builderspec "github.com/attestantio/go-builder-client/spec"
 	consensusclient "github.com/attestantio/go-eth2-client"
-	"github.com/attestantio/go-eth2-client/spec/bellatrix"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/attestantio/vouch/services/accountmanager"
+	"github.com/attestantio/vouch/services/beaconblockproposer"
 	"github.com/attestantio/vouch/services/blockrelay"
 	v2 "github.com/attestantio/vouch/services/blockrelay/v2"
 	"github.com/attestantio/vouch/services/chaintime"
@@ -49,10 +49,7 @@ type Service struct {
 	majordomo                                 majordomo.Service
 	chainTime                                 chaintime.Service
 	configURL                                 string
-	fallbackFeeRecipient                      bellatrix.ExecutionAddress
-	fallbackGasLimit                          uint64
-	fallbackMinBid                            phase0.Gwei
-	fallbackBuilderBoostFactor                uint64
+	fallbacks                                 beaconblockproposer.Fallbacks
 	clientCertURL                             string
 	clientKeyURL                              string
 	caCertURL                                 string
@@ -103,6 +100,12 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 		return nil, errors.New("failed to register metrics")
 	}
 	electraForkEpoch := parameters.chainTime.HardForkEpoch(ctx, "ELECTRA_FORK_EPOCH")
+	fallbacks := beaconblockproposer.Fallbacks{
+		FeeRecipient:       parameters.fallbackFeeRecipient,
+		GasLimit:           parameters.fallbackGasLimit,
+		MinBid:             parameters.fallbackMinBid,
+		BuilderBoostFactor: parameters.fallbackBuilderBoostFactor,
+	}
 
 	s := &Service{
 		log:                          log,
@@ -113,10 +116,7 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 		clientCertURL:                parameters.clientCertURL,
 		clientKeyURL:                 parameters.clientKeyURL,
 		caCertURL:                    parameters.caCertURL,
-		fallbackFeeRecipient:         parameters.fallbackFeeRecipient,
-		fallbackGasLimit:             parameters.fallbackGasLimit,
-		fallbackMinBid:               parameters.fallbackMinBid,
-		fallbackBuilderBoostFactor:   parameters.fallbackBuilderBoostFactor,
+		fallbacks:                    fallbacks,
 		accountsProvider:             parameters.accountsProvider,
 		validatorsProvider:           parameters.validatorsProvider,
 		validatingAccountsProvider:   parameters.validatingAccountsProvider,
