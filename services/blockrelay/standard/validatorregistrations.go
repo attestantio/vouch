@@ -1,4 +1,4 @@
-// Copyright © 2022, 2024 Attestant Limited.
+// Copyright © 2022 - 2026 Attestant Limited.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -32,6 +32,13 @@ func (s *Service) ValidatorRegistrations(ctx context.Context,
 ) {
 	_, span := otel.Tracer("attestantio.vouch.services.blockrelay.standard").Start(ctx, "ValidatorRegistrations")
 	defer span.End()
+
+	// shortcut: a Vouch that is running when the fork passes keeps the listener open until it restarts, accepting
+	// registrations and dropping them; close the listener at the fork when an open port matters.
+	if s.gloasStarted() {
+		s.log.Trace().Msg("Gloas fork reached; not forwarding validator registrations")
+		return nil, nil
+	}
 
 	s.controlledValidatorsMu.RLock()
 	controlledValidators := s.controlledValidators

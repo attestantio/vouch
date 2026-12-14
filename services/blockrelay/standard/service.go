@@ -63,7 +63,9 @@ type Service struct {
 	controlledValidators map[phase0.BLSPubKey]struct{}
 	activitySem          *semaphore.Weighted
 	// Needed only to create dummy VersionedSignedBuilderBid in cacheBid.
-	electraForkEpoch               phase0.Epoch
+	electraForkEpoch phase0.Epoch
+	// gloasForkEpoch is the epoch from which proposer preferences replace validator registrations.
+	gloasForkEpoch                 phase0.Epoch
 	builderBidsCacheMu             sync.RWMutex
 	latestValidatorRegistrationsMu sync.RWMutex
 	signedValidatorRegistrationsMu sync.RWMutex
@@ -90,6 +92,7 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 		return nil, errors.New("failed to register metrics")
 	}
 	electraForkEpoch := parameters.chainTime.HardForkEpoch(ctx, "ELECTRA_FORK_EPOCH")
+	gloasForkEpoch := parameters.chainTime.HardForkEpoch(ctx, "GLOAS_FORK_EPOCH")
 
 	// The block relay fetches the execution configuration for relay auctions, which Gloas ends.
 	executionConfigProvider, err := standardexecutionconfig.New(ctx,
@@ -110,7 +113,7 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 			MinBid:             parameters.fallbackMinBid,
 			BuilderBoostFactor: parameters.fallbackBuilderBoostFactor,
 		}),
-		standardexecutionconfig.WithActiveUntil(parameters.chainTime.HardForkEpoch(ctx, "GLOAS_FORK_EPOCH")),
+		standardexecutionconfig.WithActiveUntil(gloasForkEpoch),
 	)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to start execution configuration")
@@ -137,6 +140,7 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 		builderConfigs:          parameters.builderConfigs,
 		controlledValidators:    make(map[phase0.BLSPubKey]struct{}),
 		electraForkEpoch:        electraForkEpoch,
+		gloasForkEpoch:          gloasForkEpoch,
 	}
 
 	// Carry out initial submission of validator registrations.
