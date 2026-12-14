@@ -135,6 +135,17 @@ Only requested URLs that pass the "invalid" checks are matched, exactly or after
   - `provider` is the beacon node's configured position, such as "beacon-1", rather than its endpoint
   - `outcome` is "accepted" or "rejected" for a preferences submission, or "builder_bid_rejected" when a builder-backed proposal from the node was discarded because the node had not accepted the current preferences
 
+`vouch_payloadattestation_process_events_total` counts payload attestation outcomes per validator.  It has one label, `outcome`:
+
+  - "scheduled" the validator is in the payload attestation duty Vouch scheduled for the slot; this counts every such validator, including those Vouch holds no account for, so it can exceed the other outcomes
+  - "produced" payload attestation data was obtained
+  - "signed" the payload attestation was signed
+  - "submitted" the payload attestation was submitted
+  - "failed" the last attempt could not obtain valid payload attestation data and did not end with the no-data error, or Vouch could not sign or submit the attestation; an error is logged
+  - "no_data" the last attempt to obtain payload attestation data ended with the no-data error, which is a beacon node's HTTP 204 answer, possibly wrapped by a strategy, so Vouch did not attest; the warning "No usable payload attestation data obtained; not attesting" is logged
+
+The other outcomes count only validators Vouch holds an account for, and a validator is counted at each stage its attestation reaches, so "produced", "signed" and "submitted" overlap.  "no_data" means no usable data was obtained, not that the slot is empty or the network healthy.  It can hide failures of other beacon nodes, whichever payload attestation data strategy is used, so confirm block production separately.
+
 Network metrics provide information about the network from Vouch's point of view.  Although these are not under Vouch's control, they have an impact on the performance of the validator.  The specific metrics are:
 
   - `vouch_block_receipt_delay_seconds` the delay between the start of a slot and the arrival of the block for that slot.  This metric is provided as a histogram, with buckets in increments of 0.1 seconds up to 12 seconds.  This has a label `epoch_slot` which is the position of the slot in the epoch (0 through 31, inclusive)

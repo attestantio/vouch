@@ -88,13 +88,15 @@ func (s *Service) Prepare(_ context.Context, duty *payloadattester.Duty) error {
 	return nil
 }
 
-// Attest creates and submits payload attestation messages.
+// Attest creates and submits payload attestation messages.  If the last attempt cannot obtain data and
+// the error it ends with is the no-data error, it reports no_data rather than failed.
 func (s *Service) Attest(ctx context.Context, duty *payloadattester.Duty, lastAttempt bool) ([]*spec.VersionedPayloadAttestationMessage, error) {
 	ctx, span := otel.Tracer(tracerName).Start(ctx, "Attest", trace.WithAttributes(attribute.Bool("last_attempt", lastAttempt)))
 	defer span.End()
 
 	messages, err := s.attest(ctx, duty, lastAttempt)
-	if err != nil {
+	noData := lastAttempt && isNoData(err)
+	if err != nil && !noData {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "failed to attest to payload timeliness")
 	}
@@ -178,17 +180,32 @@ func (s *Service) attest(ctx context.Context, duty *payloadattester.Duty, lastAt
 	return messages, nil
 }
 
-// dataUnavailable reports a failure before signing.  Only the last attempt logs it as an error and
-// counts it, because the caller retries an earlier one.
-func (s *Service) dataUnavailable(duty *payloadattester.Duty, count int, lastAttempt bool, err error) error {
-	if lastAttempt {
+// dataUnavailable reports a failure before signing.  An earlier attempt only logs it at debug level,
+// because the caller retries it.  The last attempt counts it: as no_data with a warning when the provider
+// surfaced the no-data error, and as failed with an error otherwise.
+func (s *Service) dataUnavailable(duty *payloadattester.Duty, count int, lastAttempt bool, cause error) error {
+	err := fmt.Errorf("%w: %w", payloadattester.ErrPayloadAttestationDataUnavailable, cause)
+	switch {
+	case !lastAttempt:
+		s.log.Debug().Err(cause).Uint64("slot", uint64(duty.Slot())).Msg("Payload attestation data not usable yet; will retry")
+	case isNoData(err):
+		monitorPayloadAttestationProcess("no_data", count)
+		s.log.Warn().Err(cause).Uint64("slot", uint64(duty.Slot())).Msg("No usable payload attestation data obtained; not attesting")
+	default:
 		monitorPayloadAttestationProcess("failed", count)
-		s.log.Error().Err(err).Uint64("slot", uint64(duty.Slot())).Msg("Failed to produce payload attestation data")
-	} else {
-		s.log.Debug().Err(err).Uint64("slot", uint64(duty.Slot())).Msg("Payload attestation data not usable yet; will retry")
+		s.log.Error().Err(cause).Uint64("slot", uint64(duty.Slot())).Msg("Failed to produce payload attestation data")
 	}
 
-	return fmt.Errorf("%w: %w", payloadattester.ErrPayloadAttestationDataUnavailable, err)
+	return err
+}
+
+// isNoData reports whether err is a data failure that ended with the no-data error.  That means no usable
+// data was obtained, not that every node had none.  Only dataUnavailable adds
+// ErrPayloadAttestationDataUnavailable, so a signing or submission failure matches only if it wraps both
+// errors itself.
+func isNoData(err error) bool {
+	return errors.Is(err, payloadattester.ErrPayloadAttestationDataUnavailable) &&
+		errors.Is(err, eth2client.ErrNoPayloadAttestationData)
 }
 
 func (s *Service) payloadAttestationData(ctx context.Context, slot phase0.Slot) (*api.Response[*spec.VersionedPayloadAttestationData], error) {

@@ -1,5 +1,6 @@
 1.14.0-beta.3:
   - rename "source" label to "builder_type" for vouch_beaconblockproposal_process_gloas_selections_total
+  - report a last-attempt payload attestation data failure that ends with the no-data error (a beacon node's HTTP 204 answer, possibly wrapped by a strategy) as the `no_data` outcome of `vouch_payloadattestation_process_events_total`, with a warning log and no error on the `Attest` trace span, instead of as `failed` with an error log; `no_data` means no usable data was obtained, not that the slot is empty or healthy, and it can hide other beacon nodes' failures, because a strategy can return the no-data error in place of them; signing and submission failures, and last-attempt data failures that do not end with the no-data error, still count as `failed`
 
 1.14.0-beta.2:
   - add builderconfig.fallback-fee-recipient and builderconfig.log-results, each taking the blockrelay value when not set; log-results has no effect yet
