@@ -480,13 +480,12 @@ func TestStartExecutionConfigFetchersWarning(t *testing.T) {
 		configURL: "https://config.example/proposers",
 		fallbacks: beaconblockproposer.Fallbacks{FeeRecipient: bellatrix.ExecutionAddress{0x04}, GasLimit: 1},
 	}
-	_, err := startExecutionConfigFetchers(context.Background(),
+	_, _, err := startExecutionConfigFetchers(context.Background(),
 		&fetchRecorder{config: `{"version":2,"min_value":"0.1"}`},
 		nullmetrics.New(),
 		&jobRecorder{},
 		newTestChainTime(t),
 		mockaccountmanager.NewValidatingAccountsProvider(),
-		200,
 		&executionConfigSources{blockRelay: source, builderConfig: source})
 	require.NoError(t, err)
 
@@ -524,16 +523,17 @@ func TestStartExecutionConfigFetchersFailure(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			providers, err := startExecutionConfigFetchers(context.Background(),
+			blockRelay, builderConfig, err := startExecutionConfigFetchers(context.Background(),
 				&fetchRecorder{config: `{"version":2}`},
 				nullmetrics.New(),
 				&jobRecorder{},
 				newTestChainTime(t),
 				mockaccountmanager.NewValidatingAccountsProvider(),
-				200,
 				test.sources)
 			require.EqualError(t, err, test.err)
-			require.Nil(t, providers)
+			// A provider that did start is not given, as the check cannot go on without the other.
+			require.Nil(t, blockRelay)
+			require.Nil(t, builderConfig)
 		})
 	}
 }
@@ -629,10 +629,10 @@ builderconfig:
 			accounts := mockaccountmanager.NewValidatingAccountsProvider()
 			account := newTestAccount(t)
 			accounts.AddAccount(1, account)
-			providers, err := startExecutionConfigFetchers(ctx, majordomo, nullmetrics.New(), &jobRecorder{}, newTestChainTime(t), accounts, test.schedule.forkEpoch, sources)
+			blockRelay, builderConfig, err := startExecutionConfigFetchers(ctx, majordomo, nullmetrics.New(), &jobRecorder{}, newTestChainTime(t), accounts, sources)
 			require.NoError(t, err)
 
-			data, err := proposerConfigsJSON(ctx, account, util.ValidatorPubkey(account), providers.blockRelay, providers.builderConfig)
+			data, err := proposerConfigsJSON(ctx, account, util.ValidatorPubkey(account), blockRelay, builderConfig)
 			require.NoError(t, err)
 			require.Equal(t, test.expected, string(data))
 		})
