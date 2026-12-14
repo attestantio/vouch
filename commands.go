@@ -24,10 +24,14 @@ import (
 	_ "net/http/pprof"
 	"os"
 
+	"github.com/attestantio/go-block-relay/services/blockauctioneer"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/attestantio/vouch/services/accountmanager"
 	"github.com/attestantio/vouch/services/beaconblockproposer"
 	"github.com/attestantio/vouch/services/blockrelay"
+	"github.com/attestantio/vouch/services/chaintime"
+	"github.com/attestantio/vouch/services/metrics"
+	"github.com/attestantio/vouch/services/scheduler"
 	mockscheduler "github.com/attestantio/vouch/services/scheduler/mock"
 	"github.com/pkg/errors"
 	"github.com/spf13/viper"
@@ -75,20 +79,10 @@ func proposerConfigCheck(ctx context.Context, majordomo majordomo.Service) bool 
 		fmt.Fprintf(os.Stderr, "Invalid execution configuration settings: %v\n", err)
 		return true
 	}
-	var blockRelay, builderConfig blockrelay.ExecutionConfigProvider
-	if sources.blockRelay != nil {
-		blockRelay, err = startExecutionConfigFetcher(ctx, "relay", majordomo, monitor, scheduler, chainTime, accountManager, sources.blockRelay, false)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to start block relay execution configuration: %v\n", err)
-			return true
-		}
-	}
-	if sources.builderConfig != nil {
-		builderConfig, err = startBuilderConfig(ctx, majordomo, monitor, scheduler, chainTime, accountManager, sources.builderConfig)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to start builder configuration: %v\n", err)
-			return true
-		}
+	providers, err := startExecutionConfigFetchers(ctx, majordomo, monitor, scheduler, chainTime, accountManager, schedule.forkEpoch, sources)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to start execution configuration: %v\n", err)
+		return true
 	}
 
 	// Set up the required account and pubkey.
@@ -105,7 +99,7 @@ func proposerConfigCheck(ctx context.Context, majordomo majordomo.Service) bool 
 		return true
 	}
 
-	data, err = proposerConfigsJSON(ctx, account, pubkey, blockRelay, builderConfig)
+	data, err = proposerConfigsJSON(ctx, account, pubkey, providers.blockRelay, providers.builderConfig)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to obtain proposer config: %v\n", err)
 		return true
@@ -113,6 +107,34 @@ func proposerConfigCheck(ctx context.Context, majordomo majordomo.Service) bool 
 
 	fmt.Fprintf(os.Stdout, "%s\n", string(data))
 	return true
+}
+
+// startExecutionConfigFetchers starts what supplies the execution configuration, as far as the sources call for, without
+// what else the block relay does: it needs only the configuration that the block relay would serve.
+func startExecutionConfigFetchers(ctx context.Context,
+	majordomo majordomo.Service,
+	monitor metrics.Service,
+	scheduler scheduler.Service,
+	chainTime chaintime.Service,
+	accountManager accountmanager.Service,
+	gloasForkEpoch phase0.Epoch,
+	sources *executionConfigSources,
+) (
+	*executionConfigProviders,
+	error,
+) {
+	providers, _, err := startExecutionConfig(sources, gloasForkEpoch,
+		func(source *executionConfigSource) (blockrelay.ExecutionConfigProvider, blockauctioneer.BlockAuctioneer, error) {
+			provider, err := startExecutionConfigFetcher(ctx, "relay", majordomo, monitor, scheduler, chainTime, accountManager, source, false)
+
+			return provider, nil, err
+		},
+		func(source *executionConfigSource) (blockrelay.ExecutionConfigProvider, error) {
+			return startBuilderConfig(ctx, majordomo, monitor, scheduler, chainTime, accountManager, source)
+		},
+	)
+
+	return providers, err
 }
 
 // proposerConfigsJSON returns the proposer configuration from each source of execution configuration as JSON.
