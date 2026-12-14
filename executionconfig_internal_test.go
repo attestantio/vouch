@@ -15,6 +15,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -677,6 +679,131 @@ builderconfig:
 			require.NoError(t, err)
 			require.Equal(t, test.blockRelay, sources.blockRelay, "block relay source")
 			require.Equal(t, test.builderConfig, sources.builderConfig, "builder configuration source")
+		})
+	}
+}
+
+// TestReadExecutionConfigSourcesJSON reads the settings from a JSON configuration file, which Vouch finds without
+// being told its type.  The JSON decoder gives every number as a float64, which fmt prints in exponent form from a
+// million up, so the numbers that matter here are those of a million or more.
+func TestReadExecutionConfigSourcesJSON(t *testing.T) {
+	tests := []struct {
+		name          string
+		json          string
+		blockRelay    beaconblockproposer.Fallbacks
+		builderConfig beaconblockproposer.Fallbacks
+		err           string
+	}{
+		{
+			name: "NumbersOfAMillionOrMore",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `", "fallback-gas-limit": 40000000},
+  "builderconfig": {"fallback-gas-limit": 250000000, "fallback-min-bid": 10000000, "fallback-builder-boost-factor": 95}
+}`,
+			blockRelay:    beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 40000000, BuilderBoostFactor: 100},
+			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 250000000, MinBid: 10000000, BuilderBoostFactor: 95},
+		},
+		{
+			name: "ExponentNotation",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"fallback-gas-limit": 2.5e8}
+}`,
+			blockRelay:    beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 60000000, BuilderBoostFactor: 100},
+			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 250000000, BuilderBoostFactor: 100},
+		},
+		{
+			name: "WholeNumberWithDecimalPoint",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"fallback-min-bid": 7.0}
+}`,
+			blockRelay:    beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 60000000, BuilderBoostFactor: 100},
+			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 200000000, MinBid: 7, BuilderBoostFactor: 100},
+		},
+		{
+			name: "Zero",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"fallback-min-bid": 0, "fallback-builder-boost-factor": 0}
+}`,
+			blockRelay:    beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 60000000, BuilderBoostFactor: 100},
+			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 200000000},
+		},
+		{
+			// The largest float64 whole number that is exact.
+			name: "TwoToThe53",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"fallback-min-bid": 9007199254740992}
+}`,
+			blockRelay:    beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 60000000, BuilderBoostFactor: 100},
+			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 200000000, MinBid: 9007199254740992, BuilderBoostFactor: 100},
+		},
+		{
+			// The next float64 above 2^53, which is a whole number but not one that the file can be taken to mean.
+			name: "BeyondTwoToThe53",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"fallback-min-bid": 9007199254740994}
+}`,
+			err: "builderconfig.fallback-min-bid: invalid value 9.007199254740994e+15; must be a non-negative integer",
+		},
+		{
+			name: "BeyondUint64",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"fallback-gas-limit": 1e20}
+}`,
+			err: "builderconfig.fallback-gas-limit: invalid value 1e+20; must be a non-negative integer",
+		},
+		{
+			name: "Fraction",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"fallback-min-bid": 0.5}
+}`,
+			err: "builderconfig.fallback-min-bid: invalid value 0.5; must be a non-negative integer",
+		},
+		{
+			name: "Negative",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `", "fallback-gas-limit": -1}
+}`,
+			err: "blockrelay.fallback-gas-limit: invalid value -1; must be a non-negative integer",
+		},
+		{
+			name: "NotANumber",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"fallback-builder-boost-factor": true}
+}`,
+			err: "builderconfig.fallback-builder-boost-factor: invalid value true; must be a non-negative integer",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			viper.Reset()
+			t.Cleanup(viper.Reset)
+
+			// Find the file as fetchConfig does, from its name alone.
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "vouch.json"), []byte(test.json), 0o600))
+			viper.AddConfigPath(dir)
+			viper.SetConfigName("vouch")
+			setExecutionConfigDefaults()
+			require.NoError(t, viper.ReadInConfig())
+
+			sources, err := readExecutionConfigSources(beforeFork)
+			if test.err != "" {
+				require.EqualError(t, err, test.err)
+
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, test.blockRelay, sources.blockRelay.fallbacks, "block relay fallbacks")
+			require.Equal(t, test.builderConfig, sources.builderConfig.fallbacks, "builder configuration fallbacks")
 		})
 	}
 }
