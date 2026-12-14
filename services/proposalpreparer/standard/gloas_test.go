@@ -37,7 +37,7 @@ import (
 // is for the slots that follow it, so it switches to the Gloas configuration in the last slot before the fork.
 func TestExecutionConfigSelection(t *testing.T) {
 	ctx := context.Background()
-	account := newTestAccount(t, "Interop 0")
+	account := newTestAccount(t)
 	beforeGloas := bellatrix.ExecutionAddress{0x01}
 	gloas := bellatrix.ExecutionAddress{0x02}
 
@@ -116,7 +116,7 @@ func TestExecutionConfigSelection(t *testing.T) {
 // whatever the others answer.
 func TestSubmitFailures(t *testing.T) {
 	ctx := context.Background()
-	account := newTestAccount(t, "Interop 0")
+	account := newTestAccount(t)
 
 	// The HTTP client wraps the error of the response, as it does for every request.
 	respond := func(status int) error {
@@ -212,7 +212,7 @@ func TestGoneIsLoggedPerClient(t *testing.T) {
 		capture := logger.NewLogCapture()
 
 		accounts := mockaccountmanager.NewValidatingAccountsProvider()
-		accounts.AddAccount(7, newTestAccount(t, "Interop 0"))
+		accounts.AddAccount(7, newTestAccount(t))
 		submitter := &scriptedSubmitter{
 			address: "http://node.example",
 			err:     &api.Error{StatusCode: http.StatusGone},
