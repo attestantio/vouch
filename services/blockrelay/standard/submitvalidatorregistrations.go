@@ -169,13 +169,13 @@ func (s *Service) generateValidatorRegistrationsForAccount(ctx context.Context,
 	pubkey := util.ValidatorPubkey(account)
 	controlledValidators[pubkey] = struct{}{}
 
-	proposerConfig, err := s.executionConfig.ProposerConfig(ctx, account, pubkey, s.fallbackFeeRecipient, s.fallbackGasLimit, s.fallbackMinBid, s.fallbackBuilderBoostFactor)
+	proposerConfig, err := s.executionConfig.ProposerConfig(ctx, account, pubkey, s.fallbacks)
 	if err != nil {
 		return nil, errors.Wrap(err, "No proposer configuration; cannot submit validator registrations")
 	}
 	if proposerConfig.FeeRecipient.IsZero() {
 		s.log.Error().Stringer("validator", pubkey).Msg("Received 0 execution address for validator registration; using fallback")
-		proposerConfig.FeeRecipient = s.fallbackFeeRecipient
+		proposerConfig.FeeRecipient = s.fallbacks.FeeRecipient
 	}
 
 	consensusRegistrations := make([]*consensusapi.VersionedSignedValidatorRegistration, 0, len(proposerConfig.Relays))

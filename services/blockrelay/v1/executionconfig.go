@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/attestantio/go-eth2-client/spec/bellatrix"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/attestantio/vouch/services/beaconblockproposer"
 	"github.com/pkg/errors"
@@ -87,10 +86,7 @@ func (e *ExecutionConfig) UnmarshalJSON(input []byte) error {
 func (e *ExecutionConfig) ProposerConfig(_ context.Context,
 	_ e2wtypes.Account,
 	pubkey phase0.BLSPubKey,
-	fallbackFeeRecipient bellatrix.ExecutionAddress,
-	fallbackGasLimit uint64,
-	fallbackMinBid phase0.Gwei,
-	fallbackBuilderBoostFactor uint64,
+	fallbacks beaconblockproposer.Fallbacks,
 ) (
 	*beaconblockproposer.ProposerConfig,
 	error,
@@ -104,8 +100,8 @@ func (e *ExecutionConfig) ProposerConfig(_ context.Context,
 	if proposerConfig == nil {
 		// Use fallback config.
 		proposerConfig = &ProposerConfig{
-			FeeRecipient: fallbackFeeRecipient,
-			GasLimit:     fallbackGasLimit,
+			FeeRecipient: fallbacks.FeeRecipient,
+			GasLimit:     fallbacks.GasLimit,
 			Builder: &BuilderConfig{
 				Enabled: false,
 			},
@@ -116,7 +112,7 @@ func (e *ExecutionConfig) ProposerConfig(_ context.Context,
 	// if it was the default config it is possible that some elements
 	// are missing.  Fill them in here.
 	if proposerConfig.GasLimit == 0 {
-		proposerConfig.GasLimit = fallbackGasLimit
+		proposerConfig.GasLimit = fallbacks.GasLimit
 	}
 	if proposerConfig.Builder == nil {
 		proposerConfig.Builder = &BuilderConfig{}
@@ -141,8 +137,8 @@ func (e *ExecutionConfig) ProposerConfig(_ context.Context,
 		GasLimit:     proposerConfig.GasLimit,
 		// Version 1 has no ePBS policy, so the fallbacks always apply.
 		EPBSBuilderConfig: &beaconblockproposer.EPBSBuilderConfig{
-			MinBid:             fallbackMinBid,
-			BuilderBoostFactor: fallbackBuilderBoostFactor,
+			MinBid:             fallbacks.MinBid,
+			BuilderBoostFactor: fallbacks.BuilderBoostFactor,
 			Builders:           make([]*beaconblockproposer.EPBSBuilder, 0),
 		},
 		Relays: relays,

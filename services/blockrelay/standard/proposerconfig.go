@@ -39,5 +39,5 @@ func (s *Service) ProposerConfig(ctx context.Context,
 		executionConfig = &v2.ExecutionConfig{Version: 2}
 	}
 
-	return executionConfig.ProposerConfig(ctx, account, pubkey, s.fallbackFeeRecipient, s.fallbackGasLimit, s.fallbackMinBid, s.fallbackBuilderBoostFactor)
+	return executionConfig.ProposerConfig(ctx, account, pubkey, s.fallbacks)
 }

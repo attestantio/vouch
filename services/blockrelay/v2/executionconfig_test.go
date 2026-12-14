@@ -181,7 +181,7 @@ func TestExecutionConfigRedactsEPBSAuthData(t *testing.T) {
 func TestExecutionConfigDefaultsEPBSPolicy(t *testing.T) {
 	config := &v2.ExecutionConfig{}
 
-	proposerConfig, err := config.ProposerConfig(context.Background(), nil, phase0.BLSPubKey{}, bellatrix.ExecutionAddress{}, 30_000_000, 0, 100)
+	proposerConfig, err := config.ProposerConfig(context.Background(), nil, phase0.BLSPubKey{}, beaconblockproposer.Fallbacks{FeeRecipient: bellatrix.ExecutionAddress{}, GasLimit: 30_000_000, MinBid: 0, BuilderBoostFactor: 100})
 	require.NoError(t, err)
 	output, err := json.Marshal(proposerConfig)
 	require.NoError(t, err)
@@ -199,7 +199,7 @@ func TestExecutionConfigPreservesNilBuilderForRequestValidation(t *testing.T) {
 	builders := []*v2.EPBSBuilder{nil}
 	config := &v2.ExecutionConfig{EPBSBuilderConfig: &v2.EPBSBuilderConfig{Builders: &builders}}
 
-	proposerConfig, err := config.ProposerConfig(context.Background(), nil, phase0.BLSPubKey{}, bellatrix.ExecutionAddress{}, 30_000_000, 0, 100)
+	proposerConfig, err := config.ProposerConfig(context.Background(), nil, phase0.BLSPubKey{}, beaconblockproposer.Fallbacks{FeeRecipient: bellatrix.ExecutionAddress{}, GasLimit: 30_000_000, MinBid: 0, BuilderBoostFactor: 100})
 	require.NoError(t, err)
 	require.Len(t, proposerConfig.EPBSBuilderConfig.Builders, 1)
 	require.Nil(t, proposerConfig.EPBSBuilderConfig.Builders[0])
@@ -215,7 +215,7 @@ func TestExecutionConfigResolvesRootEPBSPolicy(t *testing.T) {
 		Builders:           &builders,
 	}}
 
-	proposerConfig, err := config.ProposerConfig(context.Background(), nil, phase0.BLSPubKey{}, bellatrix.ExecutionAddress{}, 30_000_000, 0, 100)
+	proposerConfig, err := config.ProposerConfig(context.Background(), nil, phase0.BLSPubKey{}, beaconblockproposer.Fallbacks{FeeRecipient: bellatrix.ExecutionAddress{}, GasLimit: 30_000_000, MinBid: 0, BuilderBoostFactor: 100})
 	require.NoError(t, err)
 	require.Equal(t, minBid, proposerConfig.EPBSBuilderConfig.MinBid)
 	require.Equal(t, boost, proposerConfig.EPBSBuilderConfig.BuilderBoostFactor)
@@ -267,7 +267,7 @@ func TestExecutionConfigResolvesEPBSOverrides(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			var config v2.ExecutionConfig
 			require.NoError(t, json.Unmarshal([]byte(test.input), &config))
-			resolved, err := config.ProposerConfig(context.Background(), nil, pubkey, bellatrix.ExecutionAddress{}, 30_000_000, 0, 100)
+			resolved, err := config.ProposerConfig(context.Background(), nil, pubkey, beaconblockproposer.Fallbacks{FeeRecipient: bellatrix.ExecutionAddress{}, GasLimit: 30_000_000, MinBid: 0, BuilderBoostFactor: 100})
 			require.NoError(t, err)
 			require.Equal(t, test.expectedMinBid, resolved.EPBSBuilderConfig.MinBid)
 			require.Equal(t, test.expectedBoost, resolved.EPBSBuilderConfig.BuilderBoostFactor)
@@ -283,7 +283,7 @@ func TestExecutionConfigResolvesEPBSOverrides(t *testing.T) {
 func TestExecutionConfigRejectsNilProposerDuringResolution(t *testing.T) {
 	config := &v2.ExecutionConfig{Proposers: []*v2.ProposerConfig{nil}}
 
-	resolved, err := config.ProposerConfig(context.Background(), nil, phase0.BLSPubKey{}, bellatrix.ExecutionAddress{}, 30_000_000, 0, 100)
+	resolved, err := config.ProposerConfig(context.Background(), nil, phase0.BLSPubKey{}, beaconblockproposer.Fallbacks{FeeRecipient: bellatrix.ExecutionAddress{}, GasLimit: 30_000_000, MinBid: 0, BuilderBoostFactor: 100})
 	require.Nil(t, resolved)
 	require.EqualError(t, err, "proposer config 0 is null")
 }
@@ -296,10 +296,12 @@ func TestExecutionConfigExposesResolvedGasLimit(t *testing.T) {
 	proposerConfig, err := config.ProposerConfig(ctx,
 		nil,
 		phase0.BLSPubKey{},
-		bellatrix.ExecutionAddress{},
-		10000000,
-		0,
-		100,
+		beaconblockproposer.Fallbacks{
+			FeeRecipient:       bellatrix.ExecutionAddress{},
+			GasLimit:           10000000,
+			MinBid:             0,
+			BuilderBoostFactor: 100,
+		},
 	)
 
 	require.NoError(t, err)
@@ -1013,7 +1015,12 @@ func TestConfig(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			res, err := test.executionConfig.ProposerConfig(ctx, test.account, test.pubkey, test.fallbackFeeRecipient, test.fallbackGasLimit, 0, 100)
+			res, err := test.executionConfig.ProposerConfig(ctx, test.account, test.pubkey, beaconblockproposer.Fallbacks{
+				FeeRecipient:       test.fallbackFeeRecipient,
+				GasLimit:           test.fallbackGasLimit,
+				MinBid:             0,
+				BuilderBoostFactor: 100,
+			})
 			if test.err != "" {
 				require.EqualError(t, err, test.err)
 			} else {
@@ -1089,7 +1096,7 @@ func TestExecutionConfigEPBSPrecedence(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			var config v2.ExecutionConfig
 			require.NoError(t, json.Unmarshal([]byte(test.input), &config))
-			resolved, err := config.ProposerConfig(context.Background(), nil, pubkey, bellatrix.ExecutionAddress{}, 30_000_000, 7, 0)
+			resolved, err := config.ProposerConfig(context.Background(), nil, pubkey, beaconblockproposer.Fallbacks{FeeRecipient: bellatrix.ExecutionAddress{}, GasLimit: 30_000_000, MinBid: 7, BuilderBoostFactor: 0})
 			require.NoError(t, err)
 			require.Equal(t, test.expectedMinBid, resolved.EPBSBuilderConfig.MinBid)
 			require.Equal(t, test.expectedBoost, resolved.EPBSBuilderConfig.BuilderBoostFactor)
@@ -1187,7 +1194,7 @@ func TestExecutionConfigEPBSEntryInheritance(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			var config v2.ExecutionConfig
 			require.NoError(t, json.Unmarshal([]byte(test.input), &config))
-			resolved, err := config.ProposerConfig(context.Background(), nil, pubkey, bellatrix.ExecutionAddress{}, 30_000_000, 7, 90)
+			resolved, err := config.ProposerConfig(context.Background(), nil, pubkey, beaconblockproposer.Fallbacks{FeeRecipient: bellatrix.ExecutionAddress{}, GasLimit: 30_000_000, MinBid: 7, BuilderBoostFactor: 90})
 			require.NoError(t, err)
 			minBids := make([]phase0.Gwei, len(resolved.EPBSBuilderConfig.Builders))
 			boosts := make([]uint64, len(resolved.EPBSBuilderConfig.Builders))

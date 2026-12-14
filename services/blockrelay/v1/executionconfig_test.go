@@ -235,7 +235,12 @@ func TestECProposerConfig(t *testing.T) {
 			err := json.Unmarshal(test.input, &ec)
 			require.NoError(t, err)
 
-			pc, err := ec.ProposerConfig(ctx, nil, test.pubkey, test.fallbackFeeRecipient, test.fallbackGasLimit, 0, 100)
+			pc, err := ec.ProposerConfig(ctx, nil, test.pubkey, beaconblockproposer.Fallbacks{
+				FeeRecipient:       test.fallbackFeeRecipient,
+				GasLimit:           test.fallbackGasLimit,
+				MinBid:             0,
+				BuilderBoostFactor: 100,
+			})
 			if test.err != "" {
 				require.EqualError(t, err, test.err)
 			} else {
@@ -249,7 +254,12 @@ func TestECProposerConfig(t *testing.T) {
 func TestECProposerConfigEPBSFallbacks(t *testing.T) {
 	ec := &v1.ExecutionConfig{}
 
-	pc, err := ec.ProposerConfig(context.Background(), nil, phase0.BLSPubKey{}, bellatrix.ExecutionAddress{0x01}, 30_000_000, 5, 0)
+	pc, err := ec.ProposerConfig(context.Background(), nil, phase0.BLSPubKey{}, beaconblockproposer.Fallbacks{
+		FeeRecipient:       bellatrix.ExecutionAddress{0x01},
+		GasLimit:           30_000_000,
+		MinBid:             5,
+		BuilderBoostFactor: 0,
+	})
 	require.NoError(t, err)
 	require.Equal(t, &beaconblockproposer.EPBSBuilderConfig{
 		MinBid:             5,
