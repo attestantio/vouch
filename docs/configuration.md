@@ -310,7 +310,8 @@ blockrelay:
 # The config keys, fallback-fee-recipient and log-results take the value of the same key under blockrelay when they are not
 # set here, so a configuration that only has blockrelay keys works unchanged.  The numeric fallback keys have defaults of
 # their own, and the timeout has none.  An empty value is a value: it does not take the blockrelay one.
-# Vouch learns whether the chain schedules Gloas when it starts, so restart it after its beacon nodes schedule the fork.
+# Vouch learns whether the chain schedules Gloas when it starts, so restart it before the fork, once all its beacon nodes agree
+# on the schedule.
 builderconfig:
   # config is a URL that contains the execution configuration for Gloas.  If it is not set, blockrelay.config.url is used.
   # An empty URL means that there is no configuration to fetch, and only the fallback values apply.
@@ -319,16 +320,20 @@ builderconfig:
     # client-cert and client-key are a pair: set both, or neither to use the pair under blockrelay.config.
     client-cert: 'file:///home/vouch/certs/my-client.crt'
     client-key: 'file:///home/vouch/certs/my-client.key'
-    # ca-cert is set independently of the pair.  If it is not set, blockrelay.config.ca-cert is used.
+    # ca-cert is set on its own, not with the pair.  If it is not set, blockrelay.config.ca-cert is used.  Vouch reads it only
+    # when it also reads a client certificate, so it has no effect without a client certificate and key, set here or in
+    # blockrelay.config.
     ca-cert: 'file:///home/vouch/certs/ca.crt'
-  # timeout is the longest that a fetch of the execution configuration can take, including the first fetch that Vouch makes
-  # and waits for at startup.  It has no default: if it is not set a fetch has no time limit, and the top-level timeout is not
-  # used.  If it is set it must be a positive duration with a unit, such as '5s', and Vouch refuses to start if it is not.
-  # A fetch that takes longer fails like any other: the first leaves only the fallback values, and a later one keeps the
-  # configuration that was fetched before.
-  # The timeout bounds a request only where majordomo, which makes the requests, honours the context of the request: it does
+  # timeout is one deadline for all the requests of a fetch of the execution configuration, including the first fetch that
+  # Vouch makes and waits for at startup.  It has no default: if it is not set a fetch has no deadline, and the top-level
+  # timeout is not used.  A timeout with nothing after it, or set to null, counts as not set.  If it is set it must be a positive
+  # duration with a unit, such as '5s', and Vouch refuses to start if it is not.
+  # A request that is still waiting at the deadline fails like any other: the first fetch then leaves only the fallback values,
+  # and a later one keeps the configuration that was fetched before.
+  # The deadline bounds a request only where majordomo, which makes the requests, honours the context of the request.  It does
   # not bound the read of a client certificate from an http:// or https:// location, any read from asm:// or file://, or the
-  # lookup of the validating accounts before the first request.  The "Execution configuration" document has the detail.
+  # lookup of the validating accounts before the first request, so these can hold the first fetch, and Vouch at startup, or a
+  # refresh, for as long as they take.  The "Execution configuration" document has the detail.
   timeout: '5s'
   # fallback-fee-recipient is used for validators that do not have a value provided by the configuration above.
   # It is required when the chain schedules Gloas.  If it is not set, blockrelay.fallback-fee-recipient is used.
