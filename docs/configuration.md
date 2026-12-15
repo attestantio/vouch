@@ -307,22 +307,23 @@ blockrelay:
 # validators that do not have them in it.  It applies to every Gloas proposal, including those built by the local execution
 # client.  Despite the similar name it is unrelated to blockrelay.builder-configs, which scores relay bids by builder public key
 # before Gloas only.  Neither key reads the other.
-# The config keys, fallback-fee-recipient and log-results take the value of the same key under blockrelay when they are not
-# set here, so a configuration that only has blockrelay keys works unchanged.  The numeric fallback keys have defaults of
+# fallback-fee-recipient and log-results take the value of the same key under blockrelay when they are not set here, and the
+# config keys take those of blockrelay.config as a block when none of them is set here, so a configuration that only has
+# blockrelay keys works unchanged.  The numeric fallback keys have defaults of
 # their own, and the timeout has none.  An empty value is a value: it does not take the blockrelay one.
 # Vouch learns whether the chain schedules Gloas when it starts, so restart it before the fork, once all its beacon nodes agree
 # on the schedule.
 builderconfig:
-  # config is a URL that contains the execution configuration for Gloas.  If it is not set, blockrelay.config.url is used.
+  # config says where the execution configuration for Gloas is.  If none of its keys is set, all of blockrelay.config is used;
+  # if any is set, only those set here are used, never a mix with blockrelay.config, and url must be one of them.
   # An empty URL means that there is no configuration to fetch, and only the fallback values apply.
   config:
     url: 'file:///home/vouch/gloas-config.json'
-    # client-cert and client-key are a pair: set both, or neither to use the pair under blockrelay.config.
+    # client-cert and client-key are a pair: set both or neither.
     client-cert: 'file:///home/vouch/certs/my-client.crt'
     client-key: 'file:///home/vouch/certs/my-client.key'
-    # ca-cert is set on its own, not with the pair.  If it is not set, blockrelay.config.ca-cert is used.  Vouch reads it only
-    # when it also reads a client certificate, so it has no effect without a client certificate and key, set here or in
-    # blockrelay.config.
+    # Vouch reads ca-cert only when it also reads a client certificate, so it has no effect without a client certificate
+    # and key.
     ca-cert: 'file:///home/vouch/certs/ca.crt'
   # timeout is one deadline for all the requests of a fetch of the execution configuration, including the first fetch that
   # Vouch makes and waits for at startup.  It has no default: if it is not set a fetch has no deadline, and the top-level

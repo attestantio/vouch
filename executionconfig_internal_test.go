@@ -222,7 +222,8 @@ builderconfig:
 			},
 		},
 
-		// Each key falls back on its own.
+		// The config settings come as a block, all from builderconfig if it sets any of them, so a fetch never mixes the
+		// two sections.  The other keys fall back on their own.
 		{
 			name:     "OnlyURLSet",
 			schedule: beforeFork,
@@ -232,18 +233,65 @@ builderconfig:
     url: 'https://builder.example/config'
 `,
 			blockRelay:    blockRelaySource,
-			builderConfig: withURLs(inheritedBuilderConfigSource, "https://builder.example/config", "file:///certs/relay.crt", "file:///certs/relay.key", "file:///certs/ca.crt"),
+			builderConfig: withURLs(inheritedBuilderConfigSource, "https://builder.example/config", "", "", ""),
 		},
 		{
-			name:     "OnlyCACertSet",
+			name:     "URLAndCACertSet",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+builderconfig:
+  config:
+    url: 'https://builder.example/config'
+    ca-cert: 'file:///certs/builder-ca.crt'
+`,
+			blockRelay:    blockRelaySource,
+			builderConfig: withURLs(inheritedBuilderConfigSource, "https://builder.example/config", "", "", "file:///certs/builder-ca.crt"),
+		},
+		{
+			name:     "URLAndClientPairSet",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+builderconfig:
+  config:
+    url: 'https://builder.example/config'
+    client-cert: 'file:///certs/builder.crt'
+    client-key: 'file:///certs/builder.key'
+`,
+			blockRelay:    blockRelaySource,
+			builderConfig: withURLs(inheritedBuilderConfigSource, "https://builder.example/config", "file:///certs/builder.crt", "file:///certs/builder.key", ""),
+		},
+		{
+			name:     "CACertWithoutURL",
 			schedule: beforeFork,
 			yaml: blockRelayYAML + `
 builderconfig:
   config:
     ca-cert: 'file:///certs/builder-ca.crt'
 `,
-			blockRelay:    blockRelaySource,
-			builderConfig: withURLs(inheritedBuilderConfigSource, "https://relay.example/config", "file:///certs/relay.crt", "file:///certs/relay.key", "file:///certs/builder-ca.crt"),
+			err: "builderconfig.config.url must be set if another builderconfig.config setting is",
+		},
+		{
+			name:     "ClientPairWithoutURL",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+builderconfig:
+  config:
+    client-cert: 'file:///certs/builder.crt'
+    client-key: 'file:///certs/builder.key'
+    ca-cert: 'file:///certs/builder-ca.crt'
+`,
+			err: "builderconfig.config.url must be set if another builderconfig.config setting is",
+		},
+		{
+			name:     "ClientPairWithoutURLGloasNotScheduled",
+			schedule: notScheduled,
+			yaml: blockRelayYAML + `
+builderconfig:
+  config:
+    client-cert: 'file:///certs/builder.crt'
+    client-key: 'file:///certs/builder.key'
+`,
+			err: "builderconfig.config.url must be set if another builderconfig.config setting is",
 		},
 		{
 			name:     "OnlyFeeRecipientSet",
@@ -479,7 +527,7 @@ builderconfig:
 			err: "builderconfig.timeout: invalid value ; must be a positive duration with a unit, such as 5s",
 		},
 
-		// An explicit empty value is a value.
+		// An explicit empty value is a value.  An empty URL alone stops the fetch.
 		{
 			name:     "EmptyURLDoesNotInherit",
 			schedule: beforeFork,
@@ -489,18 +537,43 @@ builderconfig:
     url: ''
 `,
 			blockRelay:    blockRelaySource,
-			builderConfig: withURLs(inheritedBuilderConfigSource, "", "file:///certs/relay.crt", "file:///certs/relay.key", "file:///certs/ca.crt"),
+			builderConfig: withURLs(inheritedBuilderConfigSource, "", "", "", ""),
 		},
 		{
-			name:     "EmptyCACertDoesNotInherit",
+			name:     "EmptyCACertWithoutURL",
 			schedule: beforeFork,
 			yaml: blockRelayYAML + `
 builderconfig:
   config:
     ca-cert: ''
 `,
+			err: "builderconfig.config.url must be set if another builderconfig.config setting is",
+		},
+		{
+			// The empty URL stops the fetch, so the client pair is not used.
+			name:     "EmptyURLWithClientPair",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+builderconfig:
+  config:
+    url: ''
+    client-cert: 'file:///certs/builder.crt'
+    client-key: 'file:///certs/builder.key'
+`,
 			blockRelay:    blockRelaySource,
-			builderConfig: withURLs(inheritedBuilderConfigSource, "https://relay.example/config", "file:///certs/relay.crt", "file:///certs/relay.key", ""),
+			builderConfig: withURLs(inheritedBuilderConfigSource, "", "file:///certs/builder.crt", "file:///certs/builder.key", ""),
+		},
+		{
+			// A URL with nothing after it is null, which is not set.
+			name:     "URLWithoutValueInherits",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+builderconfig:
+  config:
+    url:
+`,
+			blockRelay:    blockRelaySource,
+			builderConfig: inheritedBuilderConfigSource,
 		},
 
 		// The client certificate and key are a pair.
@@ -510,6 +583,7 @@ builderconfig:
 			yaml: blockRelayYAML + `
 builderconfig:
   config:
+    url: 'https://builder.example/config'
     client-cert: 'file:///certs/builder.crt'
 `,
 			err: "builderconfig.config.client-cert and builderconfig.config.client-key must be set together",
@@ -520,6 +594,7 @@ builderconfig:
 			yaml: blockRelayYAML + `
 builderconfig:
   config:
+    url: 'https://builder.example/config'
     client-key: 'file:///certs/builder.key'
 `,
 			err: "builderconfig.config.client-cert and builderconfig.config.client-key must be set together",
@@ -530,6 +605,7 @@ builderconfig:
 			yaml: blockRelayYAML + `
 builderconfig:
   config:
+    url: 'https://builder.example/config'
     client-cert: ''
 `,
 			err: "builderconfig.config.client-cert and builderconfig.config.client-key must be set together",
@@ -540,33 +616,23 @@ builderconfig:
 			yaml: blockRelayYAML + `
 builderconfig:
   config:
+    url: 'https://builder.example/config'
     client-cert: 'file:///certs/builder.crt'
 `,
 			err: "builderconfig.config.client-cert and builderconfig.config.client-key must be set together",
 		},
 		{
-			name:     "ClientPairFromBuilderConfig",
+			name:     "EmptyClientPair",
 			schedule: beforeFork,
 			yaml: blockRelayYAML + `
 builderconfig:
   config:
-    client-cert: 'file:///certs/builder.crt'
-    client-key: 'file:///certs/builder.key'
-`,
-			blockRelay:    blockRelaySource,
-			builderConfig: withURLs(inheritedBuilderConfigSource, "https://relay.example/config", "file:///certs/builder.crt", "file:///certs/builder.key", "file:///certs/ca.crt"),
-		},
-		{
-			name:     "EmptyClientPairDoesNotInherit",
-			schedule: beforeFork,
-			yaml: blockRelayYAML + `
-builderconfig:
-  config:
+    url: 'https://builder.example/config'
     client-cert: ''
     client-key: ''
 `,
 			blockRelay:    blockRelaySource,
-			builderConfig: withURLs(inheritedBuilderConfigSource, "https://relay.example/config", "", "", "file:///certs/ca.crt"),
+			builderConfig: withURLs(inheritedBuilderConfigSource, "https://builder.example/config", "", "", ""),
 		},
 
 		// Environment variables are read as the other settings are.
@@ -577,7 +643,7 @@ builderconfig:
 			env:      map[string]string{"BUILDERCONFIG_CONFIG_URL": "https://env.example/config"},
 
 			blockRelay:    blockRelaySource,
-			builderConfig: withURLs(inheritedBuilderConfigSource, "https://env.example/config", "file:///certs/relay.crt", "file:///certs/relay.key", "file:///certs/ca.crt"),
+			builderConfig: withURLs(inheritedBuilderConfigSource, "https://env.example/config", "", "", ""),
 		},
 		{
 			name:     "EnvironmentOnlyIsInherited",
