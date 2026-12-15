@@ -177,11 +177,12 @@ func (m *recordingMajordomo) respond(key string, response string) {
 	delete(m.hanging, key)
 }
 
-// fail sets the error returned for a key.
+// fail sets the error returned for a key, clearing any hang for it.
 func (m *recordingMajordomo) fail(key string, err error) {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 	m.errs[key] = err
+	delete(m.hanging, key)
 }
 
 // hang makes requests for a key wait until their context ends, and then return its error.

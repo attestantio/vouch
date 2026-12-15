@@ -15,6 +15,7 @@ package standard_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -85,6 +86,41 @@ func TestRefreshTimeout(t *testing.T) {
 		majordomoSvc.respond(configURL, feeRecipient2)
 		recorder.job(t, "Fetch relay execution configuration").job(ctx)
 		require.Equal(t, byte(0x22), feeRecipientByte(t, s))
+	})
+}
+
+// TestRefreshFailureAfterTimeout shows that a refresh whose source fails with an error ends at once with that
+// error, whatever the source did for the refresh before, and that the configuration fetched before stays in use.
+func TestRefreshFailureAfterTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		capture := logger.NewLogCapture()
+		majordomoSvc := newRecordingMajordomo()
+		majordomoSvc.respond(configURL, feeRecipient1)
+		recorder := &recordingScheduler{}
+		params := newGoodParams()
+		params.logLevel = zerolog.TraceLevel
+		params.majordomo = majordomoSvc
+		params.scheduler = recorder
+		params.configURL = configURL
+		params.timeout = fetchTimeout
+		s, err := standard.New(ctx, params.options()...)
+		require.NoError(t, err)
+		refresh := recorder.job(t, "Fetch relay execution configuration").job
+
+		majordomoSvc.hang(configURL)
+		refresh(ctx)
+
+		majordomoSvc.fail(configURL, errors.New("source unavailable"))
+		started := time.Now()
+		refresh(ctx)
+
+		require.Zero(t, time.Since(started), "time taken by the refresh that fails")
+		require.Equal(t, byte(0x11), feeRecipientByte(t, s))
+		require.True(t, capture.HasLog(map[string]any{
+			"message": "Failed to obtain execution configuration",
+			"error":   "failed to obtain execution configuration: source unavailable",
+		}), "%v", capture.Entries())
 	})
 }
 
