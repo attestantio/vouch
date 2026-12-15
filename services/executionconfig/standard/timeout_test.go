@@ -14,6 +14,7 @@
 package standard_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"testing"
@@ -79,6 +80,8 @@ func TestTimeoutIsReportedAsATimeout(t *testing.T) {
 		name    string
 		url     string
 		options []standard.Parameter
+		// timeout is the timeout of the fetch, which is fetchTimeout if the case has none.
+		timeout time.Duration
 		// hang is the location that does not answer, and fail the one that is not known.
 		hang string
 		fail string
@@ -118,6 +121,14 @@ func TestTimeoutIsReportedAsATimeout(t *testing.T) {
 			err:     "failed to obtain client CA certificate: timed out after 5s",
 		},
 		{
+			// The shortest timeout there is, which is still a timeout.
+			name:    "ShortestTimeout",
+			url:     configURL,
+			timeout: time.Nanosecond,
+			hang:    configURL,
+			err:     "failed to obtain execution configuration: timed out after 1ns",
+		},
+		{
 			name: "NotKnownBeforeTheTimeout",
 			url:  configURL,
 			fail: configURL,
@@ -140,7 +151,7 @@ func TestTimeoutIsReportedAsATimeout(t *testing.T) {
 				params.logLevel = zerolog.TraceLevel
 				params.majordomo = majordomoSvc
 				params.configURL = test.url
-				params.timeout = fetchTimeout
+				params.timeout = cmp.Or(test.timeout, fetchTimeout)
 
 				_, err := standard.New(context.Background(), append(params.options(), test.options...)...)
 				require.NoError(t, err)
