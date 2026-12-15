@@ -310,6 +310,7 @@ blockrelay:
 # The config keys, fallback-fee-recipient and log-results take the value of the same key under blockrelay when they are not
 # set here, so a configuration that only has blockrelay keys works unchanged.  The numeric fallback keys and timeout have
 # defaults of their own.  An empty value is a value: it does not take the blockrelay one.
+# Vouch learns whether the chain schedules Gloas when it starts, so restart it after its beacon nodes schedule the fork.
 builderconfig:
   # config is a URL that contains the execution configuration for Gloas.  If it is not set, blockrelay.config.url is used.
   # An empty URL means that there is no configuration to fetch, and only the fallback values apply.

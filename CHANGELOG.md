@@ -6,6 +6,7 @@ dev:
   - change the default of blockrelay.fallback-gas-limit from 36000000 to 60000000; every validator registration is signed again once after the upgrade, as its content changes
   - do not start the block relay when starting at or after the gloas fork epoch, and require blockrelay.fallback-fee-recipient only when it runs; require builderconfig.fallback-fee-recipient, set or inherited, when gloas is scheduled
   - stop fetching the relay execution configuration and submitting validator registrations, including those forwarded by beacon nodes, from the gloas fork epoch; a running Vouch keeps the block relay listener open until it restarts
+  - restart Vouch after its beacon nodes schedule the gloas fork: it reads the fork epoch once, at startup, so one started earlier does not fetch the builderconfig execution configuration, and does not stop the relay execution configuration fetch and validator registrations at the fork
   - prepare proposals from the builderconfig execution configuration from the last slot before the gloas fork, with an extra preparation halfway through that slot
   - do not count a 410 answer to proposal preparations from a beacon node as a failure
   - print {"blockrelay":...,"builderconfig":...} from --proposer-config-check, leaving out the source Vouch does not use, and show gas_limit in each proposer configuration
