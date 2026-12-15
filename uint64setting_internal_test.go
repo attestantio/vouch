@@ -41,6 +41,12 @@ func TestUint64Setting(t *testing.T) {
 		{name: "Typo", yaml: `key: "9O"`, err: "key: invalid value 9O; must be a non-negative integer"},
 		{name: "Percent", yaml: `key: "90%"`, err: "key: invalid value 90%; must be a non-negative integer"},
 		{name: "Fraction", yaml: "key: 0.01", err: "key: invalid value 0.01; must be a non-negative integer"},
+		{name: "FloatBelowTwoToThe53", yaml: "key: 9007199254740991.0", expected: 9007199254740991},
+		{
+			name: "FloatOfTwoToThe53",
+			yaml: "key: 9007199254740992.0",
+			err:  "key: invalid value 9007199254740992; too large to read exactly from a JSON number, so write it as a string",
+		},
 	}
 
 	for _, test := range tests {
@@ -52,6 +58,7 @@ func TestUint64Setting(t *testing.T) {
 			value, err := uint64Setting("key")
 			if test.err != "" {
 				require.EqualError(t, err, test.err)
+				require.Zero(t, value)
 			} else {
 				require.NoError(t, err)
 				require.Equal(t, test.expected, value)

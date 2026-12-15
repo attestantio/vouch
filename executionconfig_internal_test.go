@@ -971,22 +971,34 @@ func TestReadExecutionConfigSourcesJSON(t *testing.T) {
 			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 200000000, MinBid: 9007199254740991, BuilderBoostFactor: 100},
 		},
 		{
-			// The first whole number that a float64 cannot tell from its neighbour: 2^53 + 1 is read as 2^53.
+			// The first whole number that a float64 cannot tell from its neighbour: 2^53 + 1 is read as 2^53.  The error is
+			// not that of a number that is not an integer, and gives the number in digits, not in exponent form.
 			name: "TwoToThe53",
 			json: `{
   "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
   "builderconfig": {"fallback-min-bid": 9007199254740992}
 }`,
-			err: "builderconfig.fallback-min-bid: invalid value 9.007199254740992e+15; must be a non-negative integer",
+			err: "builderconfig.fallback-min-bid: invalid value 9007199254740992; too large to read exactly from a JSON number, so write it as a string",
 		},
 		{
-			// What the file says is 2^53 + 1, which the decoder reads as 2^53, so it is not what Vouch would use.
+			// What the file says is 2^53 + 1, which the decoder reads as 2^53, so it is not what Vouch would use.  The error
+			// gives the number that the decoder read, as the digits of the file are not kept.
 			name: "TwoToThe53PlusOne",
 			json: `{
   "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
   "builderconfig": {"fallback-min-bid": 9007199254740993}
 }`,
-			err: "builderconfig.fallback-min-bid: invalid value 9.007199254740992e+15; must be a non-negative integer",
+			err: "builderconfig.fallback-min-bid: invalid value 9007199254740992; too large to read exactly from a JSON number, so write it as a string",
+		},
+		{
+			// The advice of the error for 2^53 + 1: written as a string it is read as it is.
+			name: "TwoToThe53PlusOneAsAString",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"fallback-min-bid": "9007199254740993"}
+}`,
+			blockRelay:    beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 60000000, BuilderBoostFactor: 100},
+			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 200000000, MinBid: 9007199254740993, BuilderBoostFactor: 100},
 		},
 		{
 			// The next float64 above 2^53, which is a whole number but not one that the file can be taken to mean.
@@ -995,15 +1007,26 @@ func TestReadExecutionConfigSourcesJSON(t *testing.T) {
   "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
   "builderconfig": {"fallback-min-bid": 9007199254740994}
 }`,
-			err: "builderconfig.fallback-min-bid: invalid value 9.007199254740994e+15; must be a non-negative integer",
+			err: "builderconfig.fallback-min-bid: invalid value 9007199254740994; too large to read exactly from a JSON number, so write it as a string",
 		},
 		{
+			// A number that is beyond uint64 as well is also too large for a JSON number, and is given in digits.
 			name: "BeyondUint64",
 			json: `{
   "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
   "builderconfig": {"fallback-gas-limit": 1e20}
 }`,
-			err: "builderconfig.fallback-gas-limit: invalid value 1e+20; must be a non-negative integer",
+			err: "builderconfig.fallback-gas-limit: invalid value 100000000000000000000; too large to read exactly from a JSON number, so write it as a string",
+		},
+		{
+			// The largest uint64, written as a number, is read as 2^64.  The error gives it with as few digits as tell it from
+			// its neighbours, and zeros after them.
+			name: "MaxUint64AsANumber",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"fallback-gas-limit": 18446744073709551615}
+}`,
+			err: "builderconfig.fallback-gas-limit: invalid value 18446744073709552000; too large to read exactly from a JSON number, so write it as a string",
 		},
 		{
 			name: "Fraction",
