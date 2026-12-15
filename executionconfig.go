@@ -87,7 +87,7 @@ func setExecutionConfigDefaults() {
 }
 
 // readExecutionConfigSources reads and checks the settings of the sources that the schedule calls for.
-// The numbers and the client certificate of builderconfig are checked whatever the schedule, so that a mistake in them
+// The numbers and the config keys of builderconfig are checked whatever the schedule, so that a mistake in them
 // stops Vouch now, rather than when the fork is scheduled.
 func readExecutionConfigSources(schedule gloasSchedule) (*executionConfigSources, error) {
 	sources := &executionConfigSources{}
@@ -150,7 +150,7 @@ func readBuilderConfigSource(feeRecipientNeeded bool) (*executionConfigSource, e
 	if err != nil {
 		return nil, err
 	}
-	clientCertURL, clientKeyURL, err := builderConfigClientPair()
+	source, err := builderConfigLocations()
 	if err != nil {
 		return nil, err
 	}
@@ -167,19 +167,15 @@ func readBuilderConfigSource(feeRecipientNeeded bool) (*executionConfigSource, e
 		}
 	}
 
-	return &executionConfigSource{
-		configURL:     viper.GetString(builderConfigKey("config.url")),
-		clientCertURL: clientCertURL,
-		clientKeyURL:  clientKeyURL,
-		caCertURL:     viper.GetString(builderConfigKey("config.ca-cert")),
-		fallbacks: beaconblockproposer.Fallbacks{
-			FeeRecipient:       feeRecipient,
-			GasLimit:           gasLimit,
-			MinBid:             phase0.Gwei(minBid),
-			BuilderBoostFactor: boostFactor,
-		},
-		timeout: timeout,
-	}, nil
+	source.fallbacks = beaconblockproposer.Fallbacks{
+		FeeRecipient:       feeRecipient,
+		GasLimit:           gasLimit,
+		MinBid:             phase0.Gwei(minBid),
+		BuilderBoostFactor: boostFactor,
+	}
+	source.timeout = timeout
+
+	return source, nil
 }
 
 // builderConfigTimeout returns the deadline of a fetch of the builder configuration.  Without the setting
@@ -212,20 +208,30 @@ func builderConfigKey(setting string) string {
 	return "blockrelay." + setting
 }
 
-// builderConfigClientPair returns the locations of the client certificate and key.  They only work as a pair, so they
-// both come from builderconfig if it sets one of them, and both from blockrelay if it sets neither.
-func builderConfigClientPair() (string, string, error) {
-	certSet := viper.IsSet("builderconfig.config.client-cert")
-	keySet := viper.IsSet("builderconfig.config.client-key")
+// builderConfigLocations returns a source with the locations of the builder configuration and of the certificates that
+// fetch it.  They come as a block, so that a fetch never mixes a server or certificate of builderconfig with one of
+// blockrelay: all from builderconfig if it sets any of them, and all from blockrelay if it sets none.
+func builderConfigLocations() (*executionConfigSource, error) {
+	section := "blockrelay"
+	for _, setting := range []string{"url", "client-cert", "client-key", "ca-cert"} {
+		if viper.IsSet("builderconfig.config." + setting) {
+			section = "builderconfig"
+		}
+	}
 
 	switch {
-	case certSet != keySet:
-		return "", "", errors.New("builderconfig.config.client-cert and builderconfig.config.client-key must be set together")
-	case certSet:
-		return viper.GetString("builderconfig.config.client-cert"), viper.GetString("builderconfig.config.client-key"), nil
-	default:
-		return viper.GetString("blockrelay.config.client-cert"), viper.GetString("blockrelay.config.client-key"), nil
+	case viper.IsSet("builderconfig.config.client-cert") != viper.IsSet("builderconfig.config.client-key"):
+		return nil, errors.New("builderconfig.config.client-cert and builderconfig.config.client-key must be set together")
+	case section == "builderconfig" && !viper.IsSet("builderconfig.config.url"):
+		return nil, errors.New("builderconfig.config.url must be set if another builderconfig.config setting is")
 	}
+
+	return &executionConfigSource{
+		configURL:     viper.GetString(section + ".config.url"),
+		clientCertURL: viper.GetString(section + ".config.client-cert"),
+		clientKeyURL:  viper.GetString(section + ".config.client-key"),
+		caCertURL:     viper.GetString(section + ".config.ca-cert"),
+	}, nil
 }
 
 // feeRecipientSetting returns the named setting as a fee recipient, which cannot be missing or zero.
