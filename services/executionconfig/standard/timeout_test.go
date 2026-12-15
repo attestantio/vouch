@@ -54,15 +54,16 @@ func TestFirstFetchTimeout(t *testing.T) {
 		require.True(t, capture.HasLog(map[string]any{
 			"message": "Failed to obtain execution configuration",
 			"level":   "error",
-			"error":   "failed to obtain execution configuration: timed out after 5s",
+			"error":   "failed to obtain execution configuration: timed out after 5s: key not known",
 		}), "%v", capture.Entries())
 	})
 }
 
 // TestTimeoutIsReportedAsATimeout shows that a request that fails because the fetch ran out of time is reported as
-// that, whichever request of the fetch it is.  The HTTP confidant of majordomo fails a request that it could not
-// complete, a timeout among them, with the error for a key that is not known, as the double does, so the error alone
-// does not say.  A request that fails before the timeout has its own error.
+// that, whichever request of the fetch it is, and that the report keeps the error of the request.  The HTTP confidant
+// of majordomo fails a request that it could not complete, a timeout among them, with the error for a key that is not
+// known, as the double does, so the error alone does not say.  A request that fails before the timeout has its own
+// error.
 func TestTimeoutIsReportedAsATimeout(t *testing.T) {
 	const (
 		httpURL = "https://config.example/execution"
@@ -91,34 +92,34 @@ func TestTimeoutIsReportedAsATimeout(t *testing.T) {
 			name: "StaticSource",
 			url:  configURL,
 			hang: configURL,
-			err:  "failed to obtain execution configuration: timed out after 5s",
+			err:  "failed to obtain execution configuration: timed out after 5s: key not known",
 		},
 		{
 			name: "DynamicSource",
 			url:  httpURL,
 			hang: httpURL,
-			err:  "failed to obtain execution configuration: timed out after 5s",
+			err:  "failed to obtain execution configuration: timed out after 5s: key not known",
 		},
 		{
 			name:    "ClientCertificate",
 			url:     httpURL,
 			options: certificates,
 			hang:    certURL,
-			err:     "failed to obtain client certificate: timed out after 5s",
+			err:     "failed to obtain client certificate: timed out after 5s: key not known",
 		},
 		{
 			name:    "ClientKey",
 			url:     httpURL,
 			options: certificates,
 			hang:    keyURL,
-			err:     "failed to obtain client key: timed out after 5s",
+			err:     "failed to obtain client key: timed out after 5s: key not known",
 		},
 		{
 			name:    "CACertificate",
 			url:     httpURL,
 			options: certificates,
 			hang:    caURL,
-			err:     "failed to obtain client CA certificate: timed out after 5s",
+			err:     "failed to obtain client CA certificate: timed out after 5s: key not known",
 		},
 		{
 			// The shortest timeout there is, which is still a timeout.
@@ -126,7 +127,7 @@ func TestTimeoutIsReportedAsATimeout(t *testing.T) {
 			url:     configURL,
 			timeout: time.Nanosecond,
 			hang:    configURL,
-			err:     "failed to obtain execution configuration: timed out after 1ns",
+			err:     "failed to obtain execution configuration: timed out after 1ns: key not known",
 		},
 		{
 			name: "NotKnownBeforeTheTimeout",

@@ -157,12 +157,13 @@ func (s *Service) obtain(ctx context.Context,
 	return executionConfig, nil
 }
 
-// requestFailed returns the error for a request of a fetch that failed with err.  If the request failed because the
-// fetch ran out of time the error says so, as the HTTP confidant of majordomo gives every request that it could not
-// complete, a timeout among them, the error for a key that is not known.
+// requestFailed returns the error for a request of a fetch that failed with err.  If the request failed after the
+// fetch ran out of time the error says so, and keeps err: the HTTP confidant of majordomo gives every request that it
+// could not complete, a timeout among them, the error for a key that is not known, and a confidant that ignores the
+// context can fail for another reason once the time has passed.
 func (s *Service) requestFailed(ctx context.Context, err error, message string) error {
 	if s.timeout > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return errors.Errorf("%s: timed out after %v", message, s.timeout)
+		return errors.Wrapf(err, "%s: timed out after %v", message, s.timeout)
 	}
 
 	return errors.Wrap(err, message)
