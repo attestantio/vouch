@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/attestantio/vouch/testutil"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
@@ -44,8 +45,7 @@ func TestUint64Setting(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			viper.Reset()
-			defer viper.Reset()
+			testutil.IsolateViper(t)
 			viper.SetConfigType("yaml")
 			require.NoError(t, viper.ReadConfig(strings.NewReader(test.yaml)))
 

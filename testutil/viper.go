@@ -14,6 +14,8 @@
 package testutil
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -25,15 +27,22 @@ import (
 var notEnvironmentName = regexp.MustCompile(`[^A-Z0-9]+`)
 
 // IsolateViper resets viper for the test, and again when the test ends.  It gives viper an environment prefix that is
-// the test's own, so that neither the environment of the machine nor that of another test reaches the test.
-// The prefix is TEST_ and the name of the test in capitals, with an underscore for anything that is not a letter or a
-// digit, so that TestExample/Case has the prefix TEST_TESTEXAMPLE_CASE.
-func IsolateViper(t *testing.T) {
+// the test's own, so that neither the environment of the machine nor that of another test reaches the test, and returns
+// the prefix.
+// The prefix is TEST_, the name of the test in capitals with an underscore for anything that is not a letter or a
+// digit, and a hash of the name.  The name alone would give TestExample/Case-A and TestExample/Case_A the same prefix;
+// the hash, of the name as it is, tells them apart.
+func IsolateViper(t *testing.T) string {
 	t.Helper()
 
+	name := t.Name()
+	hash := sha256.Sum256([]byte(name))
+	prefix := fmt.Sprintf("TEST_%s_%X", notEnvironmentName.ReplaceAllString(strings.ToUpper(name), "_"), hash[:8])
 	viper.Reset()
 	t.Cleanup(viper.Reset)
-	viper.SetEnvPrefix("TEST_" + notEnvironmentName.ReplaceAllString(strings.ToUpper(t.Name()), "_"))
+	viper.SetEnvPrefix(prefix)
 	viper.SetEnvKeyReplacer(strings.NewReplacer("-", "_", ".", "_"))
 	viper.AutomaticEnv()
+
+	return prefix
 }
