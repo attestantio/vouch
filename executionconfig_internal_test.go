@@ -366,6 +366,27 @@ builderconfig:
 			blockRelay:    blockRelaySource,
 			builderConfig: withTimeout(inheritedBuilderConfigSource, 3*time.Second),
 		},
+		// A timeout that has no value is not set.  The YAML decoder reads it as null, which viper counts as not set, as it
+		// does an empty environment variable.
+		{
+			name:     "TimeoutWithoutValueIsNotSet",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+builderconfig:
+  timeout:
+`,
+			blockRelay:    blockRelaySource,
+			builderConfig: inheritedBuilderConfigSource,
+		},
+		{
+			name:     "TimeoutEmptyByEnvironmentIsNotSet",
+			schedule: beforeFork,
+			yaml:     blockRelayYAML,
+			env:      map[string]string{"BUILDERCONFIG_TIMEOUT": ""},
+
+			blockRelay:    blockRelaySource,
+			builderConfig: inheritedBuilderConfigSource,
+		},
 		{
 			name:     "BlockRelayTimeoutIsNotInherited",
 			schedule: beforeFork,
@@ -1016,6 +1037,16 @@ func TestReadExecutionConfigSourcesJSON(t *testing.T) {
 			blockRelay:    beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 60000000, BuilderBoostFactor: 100},
 			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 200000000, BuilderBoostFactor: 100},
 			timeout:       8 * time.Second,
+		},
+		{
+			// A null is nil to viper, which counts the key as not set.
+			name: "TimeoutNullIsNotSet",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"timeout": null}
+}`,
+			blockRelay:    beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 60000000, BuilderBoostFactor: 100},
+			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 200000000, BuilderBoostFactor: 100},
 		},
 		{
 			// The decoder gives a number as a float64, which is nanoseconds to viper.
