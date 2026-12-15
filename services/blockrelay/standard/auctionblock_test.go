@@ -44,7 +44,7 @@ const fetchJobName = "Fetch execution configuration"
 // where the configuration is held, by TestProposerConfigReleasesTheConfiguration in the execution configuration
 // service: a refresh that is held up cannot be waited for without a goroutine that stays if it is.
 func TestAuctionBlockProposerConfigurationFailure(t *testing.T) {
-	ctx := testContext(t)
+	ctx := t.Context()
 
 	chainTime, err := standardchaintime.New(ctx,
 		standardchaintime.WithLogLevel(zerolog.Disabled),
@@ -69,7 +69,7 @@ func TestAuctionBlockProposerConfigurationFailure(t *testing.T) {
 		standard.WithMonitor(nullmetrics.New()),
 		standard.WithMajordomo(majordomoSvc),
 		standard.WithScheduler(newRecordingScheduler()),
-		standard.WithListenAddress(freeListenAddress(t)),
+		standard.WithListenAddress("127.0.0.1:0"),
 		standard.WithChainTime(chainTime),
 		standard.WithConfigURL(fmt.Sprintf("file://%s", configFile)),
 		standard.WithFallbackFeeRecipient(bellatrix.ExecutionAddress{0x01}),
@@ -90,7 +90,7 @@ func TestAuctionBlockProposerConfigurationFailure(t *testing.T) {
 // TestSubmitValidatorRegistrationsDuringRefresh submits validator registrations while the execution
 // configuration refreshes.  It is a data race test, so it asserts through the race detector.
 func TestSubmitValidatorRegistrationsDuringRefresh(t *testing.T) {
-	ctx := testContext(t)
+	ctx := t.Context()
 
 	chainTime, err := standardchaintime.New(ctx,
 		standardchaintime.WithLogLevel(zerolog.Disabled),
@@ -113,7 +113,7 @@ func TestSubmitValidatorRegistrationsDuringRefresh(t *testing.T) {
 		standard.WithMonitor(nullmetrics.New()),
 		standard.WithMajordomo(majordomoSvc),
 		standard.WithScheduler(recorder),
-		standard.WithListenAddress(freeListenAddress(t)),
+		standard.WithListenAddress("127.0.0.1:0"),
 		standard.WithChainTime(chainTime),
 		standard.WithConfigURL(fmt.Sprintf("file://%s", configFile)),
 		standard.WithFallbackFeeRecipient(bellatrix.ExecutionAddress{0x01}),

@@ -35,7 +35,7 @@ import (
 // the class under which the metrics of the scheduler count it, that the block relay gave its job.
 func TestExecutionConfigLabels(t *testing.T) {
 	capture := logger.NewLogCapture()
-	ctx := testContext(t)
+	ctx := t.Context()
 	chainTime, err := standardchaintime.New(ctx,
 		standardchaintime.WithLogLevel(zerolog.Disabled),
 		standardchaintime.WithGenesisProvider(mock.NewGenesisProvider(time.Now())),
@@ -52,7 +52,7 @@ func TestExecutionConfigLabels(t *testing.T) {
 		standard.WithMonitor(nullmetrics.New()),
 		standard.WithMajordomo(majordomoSvc),
 		standard.WithScheduler(recorder),
-		standard.WithListenAddress(freeListenAddress(t)),
+		standard.WithListenAddress("127.0.0.1:0"),
 		standard.WithChainTime(chainTime),
 		standard.WithConfigURL("file:///config.json"),
 		standard.WithFallbackFeeRecipient(bellatrix.ExecutionAddress{0x01}),

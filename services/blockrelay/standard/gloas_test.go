@@ -81,7 +81,7 @@ func TestStopsFetchingAtGloasFork(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			ctx := testContext(t)
+			ctx := t.Context()
 			standardChainTime, err := standardchaintime.New(ctx,
 				standardchaintime.WithLogLevel(zerolog.Disabled),
 				standardchaintime.WithGenesisProvider(mock.NewGenesisProvider(time.Unix(0, 0))),
@@ -94,7 +94,7 @@ func TestStopsFetchingAtGloasFork(t *testing.T) {
 				standard.WithMonitor(nullmetrics.New()),
 				standard.WithMajordomo(majordomoSvc),
 				standard.WithScheduler(newRecordingScheduler()),
-				standard.WithListenAddress(freeListenAddress(t)),
+				standard.WithListenAddress("127.0.0.1:0"),
 				standard.WithChainTime(chainTime),
 				standard.WithConfigURL(fmt.Sprintf("file://%s", configFile)),
 				standard.WithFallbackFeeRecipient(bellatrix.ExecutionAddress{0x01}),
@@ -148,7 +148,7 @@ func TestRegistrationsFollowTheGloasForkOfTheChain(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			ctx := testContext(t)
+			ctx := t.Context()
 			// The relay client takes its timeout from the configuration, which Vouch fills with defaults when it starts.
 			testutil.IsolateViper(t)
 			util.SetBuilderClientTimeoutDefaults()
@@ -174,7 +174,7 @@ func TestRegistrationsFollowTheGloasForkOfTheChain(t *testing.T) {
 				standard.WithMonitor(nullmetrics.New()),
 				standard.WithMajordomo(majordomoSvc),
 				standard.WithScheduler(newRecordingScheduler()),
-				standard.WithListenAddress(freeListenAddress(t)),
+				standard.WithListenAddress("127.0.0.1:0"),
 				standard.WithChainTime(chainTime),
 				standard.WithConfigURL(fmt.Sprintf("file://%s", configFile)),
 				standard.WithFallbackFeeRecipient(bellatrix.ExecutionAddress{0x01}),
