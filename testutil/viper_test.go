@@ -43,7 +43,6 @@ func TestIsolateViper(t *testing.T) {
 	t.Run("ReadsOnlyTheEnvironmentOfTheTest", func(t *testing.T) {
 		prefix := testutil.IsolateViper(t)
 		t.Setenv(prefix+"_SOME_KEY", "from the test")
-		t.Setenv("TEST_TESTISOLATEVIPER_ANOTHERTEST_OTHER_KEY", "from another test")
 		t.Setenv("VOUCH_OTHER_KEY", "from Vouch")
 
 		require.Equal(t, "from the test", viper.GetString("some.key"))

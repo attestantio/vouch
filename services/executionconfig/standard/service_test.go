@@ -28,6 +28,7 @@ import (
 	"github.com/attestantio/vouch/services/metrics"
 	nullmetrics "github.com/attestantio/vouch/services/metrics/null"
 	"github.com/attestantio/vouch/services/scheduler"
+	mockscheduler "github.com/attestantio/vouch/services/scheduler/mock"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 	"github.com/wealdtech/go-majordomo"
@@ -53,7 +54,7 @@ func newGoodParams() *goodParams {
 		logLevel:  zerolog.Disabled,
 		monitor:   nullmetrics.New(),
 		majordomo: newRecordingMajordomo(),
-		scheduler: &recordingScheduler{},
+		scheduler: mockscheduler.New(),
 		chainTime: &fakeChainTime{},
 		accounts:  mockaccountmanager.NewValidatingAccountsProvider(),
 		fallbacks: beaconblockproposer.Fallbacks{
