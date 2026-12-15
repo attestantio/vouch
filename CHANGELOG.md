@@ -1,4 +1,4 @@
-dev:
+1.14.0-beta.2:
   - add builderconfig.fallback-fee-recipient and builderconfig.log-results, each taking the blockrelay value when not set; log-results has no effect yet
   - add builderconfig.config.url, builderconfig.config.client-cert, builderconfig.config.client-key and builderconfig.config.ca-cert, taken as a block: all from blockrelay.config when none is set, otherwise all from builderconfig.config, never mixed; the client certificate and key must be set together, and url must be set if any other of them is
   - add builderconfig.fallback-gas-limit, defaulting to 200000000 and never taking the blockrelay value
