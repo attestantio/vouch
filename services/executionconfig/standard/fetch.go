@@ -99,7 +99,8 @@ func (s *Service) obtain(ctx context.Context,
 ) {
 	s.log.Trace().Msg("Obtaining execution configuration")
 
-	// The deadline is on the context that majordomo is given, so that its confidants honour it.
+	// The deadline is on the context that majordomo is given, so that the confidants that honour a context stop at it.
+	// Some do not: WithTimeout says which.
 	if s.timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, s.timeout)

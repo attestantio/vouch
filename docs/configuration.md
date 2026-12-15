@@ -326,6 +326,9 @@ builderconfig:
   # used.  If it is set it must be a positive duration with a unit, such as '5s', and Vouch refuses to start if it is not.
   # A fetch that takes longer fails like any other: the first leaves only the fallback values, and a later one keeps the
   # configuration that was fetched before.
+  # The timeout bounds a request only where majordomo, which makes the requests, honours the context of the request: it does
+  # not bound the read of a client certificate from an http:// or https:// location, any read from asm:// or file://, or the
+  # lookup of the validating accounts before the first request.  The "Execution configuration" document has the detail.
   timeout: '5s'
   # fallback-fee-recipient is used for validators that do not have a value provided by the configuration above.
   # It is required when the chain schedules Gloas.  If it is not set, blockrelay.fallback-fee-recipient is used.
