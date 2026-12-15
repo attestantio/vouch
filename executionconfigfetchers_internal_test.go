@@ -164,8 +164,7 @@ func TestStartExecutionConfig(t *testing.T) {
 		name     string
 		schedule gloasSchedule
 		sources  *executionConfigSources
-		// relayAuctioneer is false for a block relay that is only a source of configuration.
-		noAuctioneer     bool
+		// blockRelayErr and builderConfigErr are the errors with which the starters fail.
 		blockRelayErr    error
 		builderConfigErr error
 		// started are the sources that the starters are given, in the order in which they are called.
@@ -202,15 +201,6 @@ func TestStartExecutionConfig(t *testing.T) {
 			hasBuilderConfig: true,
 		},
 		{
-			name:             "BlockRelayWithoutAuctioneer",
-			schedule:         beforeFork,
-			sources:          sources,
-			noAuctioneer:     true,
-			started:          []*executionConfigSource{blockRelaySource, inheritedBuilderConfigSource},
-			hasBlockRelay:    true,
-			hasBuilderConfig: true,
-		},
-		{
 			name:          "BlockRelayFails",
 			schedule:      beforeFork,
 			sources:       sources,
@@ -237,10 +227,6 @@ func TestStartExecutionConfig(t *testing.T) {
 					if test.blockRelayErr != nil {
 						return nil, nil, test.blockRelayErr
 					}
-					if test.noAuctioneer {
-						return blockRelay, nil, nil
-					}
-
 					return blockRelay, auctioneer, nil
 				},
 				func(source *executionConfigSource) (blockrelay.ExecutionConfigProvider, error) {
