@@ -326,6 +326,8 @@ builderconfig:
   timeout: '5s'
   # fallback-fee-recipient is used for validators that do not have a value provided by the configuration above.
   # It is required when the chain schedules Gloas.  If it is not set, blockrelay.fallback-fee-recipient is used.
+  # If it differs from the blockrelay one, a block with a locally built payload in the first Gloas slot may still pay the
+  # blockrelay fee recipient; the "Execution configuration" document says how to avoid that.
   fallback-fee-recipient: '0x0000000000000000000000000000000000000001'
   # fallback-gas-limit is used for validators that do not have a value provided by the configuration above.
   # Defaults to 200000000, and never takes the value of blockrelay.fallback-gas-limit.
