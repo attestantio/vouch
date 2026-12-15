@@ -24,13 +24,22 @@ import (
 // recordingScheduler keeps the periodic jobs it is given, by name, so that a test can run them on demand.
 type recordingScheduler struct {
 	// err is returned instead of scheduling a periodic job, if it is set.
-	err   error
-	mutex sync.Mutex
-	jobs  map[string]scheduler.JobFunc
+	err     error
+	mutex   sync.Mutex
+	jobs    map[string]scheduler.JobFunc
+	classes map[string]string
 }
 
 func newRecordingScheduler() *recordingScheduler {
-	return &recordingScheduler{jobs: make(map[string]scheduler.JobFunc)}
+	return &recordingScheduler{jobs: make(map[string]scheduler.JobFunc), classes: make(map[string]string)}
+}
+
+// class returns the class of the periodic job with the given name, or an empty string if there is none.
+func (s *recordingScheduler) class(name string) string {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+
+	return s.classes[name]
 }
 
 // job returns the periodic job with the given name, or nil if there is none.
@@ -45,7 +54,7 @@ func (*recordingScheduler) ScheduleJob(context.Context, string, string, time.Tim
 	return nil
 }
 
-func (s *recordingScheduler) SchedulePeriodicJob(_ context.Context, _ string, name string, _ scheduler.RuntimeFunc, job scheduler.JobFunc) error {
+func (s *recordingScheduler) SchedulePeriodicJob(_ context.Context, class string, name string, _ scheduler.RuntimeFunc, job scheduler.JobFunc) error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	if s.err != nil {
@@ -55,6 +64,7 @@ func (s *recordingScheduler) SchedulePeriodicJob(_ context.Context, _ string, na
 		return scheduler.ErrJobAlreadyExists
 	}
 	s.jobs[name] = job
+	s.classes[name] = class
 
 	return nil
 }

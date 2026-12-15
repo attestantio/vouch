@@ -70,7 +70,11 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 	}
 
 	// Set logging.
-	log := zerologger.With().Str("service", "executionconfig").Str("impl", "standard").Str("name", parameters.name).Logger()
+	logService := parameters.logServiceName
+	if logService == "" {
+		logService = "executionconfig"
+	}
+	log := zerologger.With().Str("service", logService).Str("impl", "standard").Str("name", parameters.name).Logger()
 	if parameters.logLevel != log.GetLevel() {
 		log = log.Level(parameters.logLevel)
 	}
@@ -102,10 +106,14 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 	// Need to run this inline, as other modules need this information.
 	s.fetch(ctx)
 
-	// Periodically fetch the execution configuration.
-	jobName := fmt.Sprintf("Fetch %s execution configuration", s.name)
+	// Periodically fetch the execution configuration.  The job is its own class, so that the metrics of the scheduler
+	// count the jobs of one instance apart from those of another.
+	jobName := parameters.jobName
+	if jobName == "" {
+		jobName = fmt.Sprintf("Fetch %s execution configuration", s.name)
+	}
 	if err := parameters.scheduler.SchedulePeriodicJob(ctx,
-		"Fetch execution configuration",
+		jobName,
 		jobName,
 		s.fetchRuntime,
 		s.fetch,
