@@ -792,13 +792,39 @@ func TestReadExecutionConfigSourcesJSON(t *testing.T) {
 		err           string
 	}{
 		{
-			name: "NumbersOfAMillionOrMore",
+			name: "BlockRelayGasLimitOfAMillionOrMore",
 			json: `{
-  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `", "fallback-gas-limit": 40000000},
-  "builderconfig": {"fallback-gas-limit": 250000000, "fallback-min-bid": 10000000, "fallback-builder-boost-factor": 95}
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `", "fallback-gas-limit": 40000000}
 }`,
 			blockRelay:    beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 40000000, BuilderBoostFactor: 100},
-			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 250000000, MinBid: 10000000, BuilderBoostFactor: 95},
+			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 200000000, BuilderBoostFactor: 100},
+		},
+		{
+			name: "BuilderConfigGasLimitOfAMillionOrMore",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"fallback-gas-limit": 250000000}
+}`,
+			blockRelay:    beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 60000000, BuilderBoostFactor: 100},
+			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 250000000, BuilderBoostFactor: 100},
+		},
+		{
+			name: "BuilderConfigMinBidOfAMillionOrMore",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"fallback-min-bid": 10000000}
+}`,
+			blockRelay:    beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 60000000, BuilderBoostFactor: 100},
+			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 200000000, MinBid: 10000000, BuilderBoostFactor: 100},
+		},
+		{
+			name: "BuilderConfigBoostFactor",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"fallback-builder-boost-factor": 95}
+}`,
+			blockRelay:    beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 60000000, BuilderBoostFactor: 100},
+			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 200000000, BuilderBoostFactor: 95},
 		},
 		{
 			name: "ExponentNotation",
@@ -819,10 +845,20 @@ func TestReadExecutionConfigSourcesJSON(t *testing.T) {
 			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 200000000, MinBid: 7, BuilderBoostFactor: 100},
 		},
 		{
-			name: "Zero",
+			name: "MinBidZero",
 			json: `{
   "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
-  "builderconfig": {"fallback-min-bid": 0, "fallback-builder-boost-factor": 0}
+  "builderconfig": {"fallback-min-bid": 0}
+}`,
+			blockRelay:    beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 60000000, BuilderBoostFactor: 100},
+			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 200000000, BuilderBoostFactor: 100},
+		},
+		{
+			// An explicit zero is a value, and not a reason to use the default of 100.
+			name: "BoostFactorZero",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"fallback-builder-boost-factor": 0}
 }`,
 			blockRelay:    beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 60000000, BuilderBoostFactor: 100},
 			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 200000000},
