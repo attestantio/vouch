@@ -62,7 +62,8 @@ type executionConfigSource struct {
 	clientKeyURL  string
 	caCertURL     string
 	fallbacks     beaconblockproposer.Fallbacks
-	// timeout is the longest that a fetch can take.  If it is zero there is no limit.
+	// timeout is the longest that a fetch can take.  If it is zero there is no limit.  It bounds the requests that
+	// majordomo makes with the context of the request, which standardexecutionconfig.WithTimeout says more of.
 	timeout time.Duration
 }
 
