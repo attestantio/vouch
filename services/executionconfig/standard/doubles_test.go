@@ -160,7 +160,9 @@ type recordingMajordomo struct {
 	errs      map[string]error
 	// hanging are the keys whose requests wait for their context to end, as one to an unresponsive server does, and
 	// then fail as the HTTP confidant does for a request that it could not complete: with majordomo.ErrNotFound, and
-	// not with the error of the context.
+	// not with the error of the context.  A test hangs only a key that majordomo ends a request to when its context ends:
+	// not a file, an AWS secret, nor the read of a client certificate from an HTTP location, which it makes without the
+	// context.
 	hanging map[string]bool
 	// delay is how long a request that does not hang takes, as one to a slow server does.  It moves the time on, so a
 	// test that sets it runs in a synctest bubble.

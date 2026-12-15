@@ -30,6 +30,12 @@ import (
 
 const fetchTimeout = 5 * time.Second
 
+// httpsConfigURL is the location of the configuration for a test that shows a request ending at the deadline.
+// Majordomo ends a request to it when its context ends: the HTTP confidant does for a request that has options in its
+// context, as the one for the configuration has.  The file confidant does not, so a file would show a bound that
+// majordomo does not give.
+const httpsConfigURL = "https://config.example/execution"
+
 // TestFirstFetchTimeout shows that a first fetch that outlasts the timeout ends at it, and that the service then
 // resolves from its fallbacks.  Each test runs in a synctest bubble, whose clock moves when everything waits, so
 // that the time that the fetch took is exact.
@@ -37,11 +43,11 @@ func TestFirstFetchTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		capture := logger.NewLogCapture()
 		majordomoSvc := newRecordingMajordomo()
-		majordomoSvc.hang(configURL)
+		majordomoSvc.hang(httpsConfigURL)
 		params := newGoodParams()
 		params.logLevel = zerolog.TraceLevel
 		params.majordomo = majordomoSvc
-		params.configURL = configURL
+		params.configURL = httpsConfigURL
 		params.timeout = fetchTimeout
 
 		started := time.Now()
@@ -49,7 +55,7 @@ func TestFirstFetchTimeout(t *testing.T) {
 		require.NoError(t, err)
 
 		require.Equal(t, fetchTimeout, time.Since(started), "time taken by the first fetch")
-		require.Equal(t, 1, majordomoSvc.requests(configURL))
+		require.Equal(t, 1, majordomoSvc.requests(httpsConfigURL))
 		require.Equal(t, byte(0x01), feeRecipientByte(t, s))
 		require.True(t, capture.HasLog(map[string]any{
 			"message": "Failed to obtain execution configuration",
@@ -65,11 +71,14 @@ func TestFirstFetchTimeout(t *testing.T) {
 // known, as the double does, so the error alone does not say.  A request that fails before the timeout has its own
 // error.
 func TestTimeoutIsReportedAsATimeout(t *testing.T) {
+	// The locations that do not answer are those that majordomo ends a request to when its context ends.  They are those
+	// of the Google secret manager for a static source and for the certificates and the key, as the read of a client
+	// certificate from an HTTP location is made without the context, and that of a key from one is refused.
 	const (
-		httpURL = "https://config.example/execution"
-		certURL = "file:///client.crt"
-		keyURL  = "file:///client.key"
-		caURL   = "file:///ca.crt"
+		secretURL = "gsm://vouch@project/config"
+		certURL   = "gsm://vouch@project/client-cert"
+		keyURL    = "gsm://vouch@project/client-key"
+		caURL     = "gsm://vouch@project/ca-cert"
 	)
 	certificates := []standard.Parameter{
 		standard.WithClientCertURL(certURL),
@@ -90,33 +99,33 @@ func TestTimeoutIsReportedAsATimeout(t *testing.T) {
 	}{
 		{
 			name: "StaticSource",
-			url:  configURL,
-			hang: configURL,
+			url:  secretURL,
+			hang: secretURL,
 			err:  "failed to obtain execution configuration: timed out after 5s: key not known",
 		},
 		{
 			name: "DynamicSource",
-			url:  httpURL,
-			hang: httpURL,
+			url:  httpsConfigURL,
+			hang: httpsConfigURL,
 			err:  "failed to obtain execution configuration: timed out after 5s: key not known",
 		},
 		{
 			name:    "ClientCertificate",
-			url:     httpURL,
+			url:     httpsConfigURL,
 			options: certificates,
 			hang:    certURL,
 			err:     "failed to obtain client certificate: timed out after 5s: key not known",
 		},
 		{
 			name:    "ClientKey",
-			url:     httpURL,
+			url:     httpsConfigURL,
 			options: certificates,
 			hang:    keyURL,
 			err:     "failed to obtain client key: timed out after 5s: key not known",
 		},
 		{
 			name:    "CACertificate",
-			url:     httpURL,
+			url:     httpsConfigURL,
 			options: certificates,
 			hang:    caURL,
 			err:     "failed to obtain client CA certificate: timed out after 5s: key not known",
@@ -124,13 +133,14 @@ func TestTimeoutIsReportedAsATimeout(t *testing.T) {
 		{
 			// The shortest timeout there is, which is still a timeout.
 			name:    "ShortestTimeout",
-			url:     configURL,
+			url:     httpsConfigURL,
 			timeout: time.Nanosecond,
-			hang:    configURL,
+			hang:    httpsConfigURL,
 			err:     "failed to obtain execution configuration: timed out after 1ns: key not known",
 		},
 		{
-			name: "NotKnownBeforeTheTimeout",
+			// A file that is not there fails at once, with the error that majordomo gives for it.
+			name: "MissingFileBeforeTheTimeout",
 			url:  configURL,
 			fail: configURL,
 			err:  "failed to obtain execution configuration: key not known",
@@ -200,11 +210,11 @@ func TestCallerEndingIsNotTheTimeout(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				capture := logger.NewLogCapture()
 				majordomoSvc := newRecordingMajordomo()
-				majordomoSvc.hang(configURL)
+				majordomoSvc.hang(httpsConfigURL)
 				params := newGoodParams()
 				params.logLevel = zerolog.TraceLevel
 				params.majordomo = majordomoSvc
-				params.configURL = configURL
+				params.configURL = httpsConfigURL
 				params.timeout = test.timeout
 
 				ctx, cancel := test.context()
@@ -228,27 +238,27 @@ func TestRefreshTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := context.Background()
 		majordomoSvc := newRecordingMajordomo()
-		majordomoSvc.respond(configURL, feeRecipient1)
+		majordomoSvc.respond(httpsConfigURL, feeRecipient1)
 		recorder := &recordingScheduler{}
 		params := newGoodParams()
 		params.majordomo = majordomoSvc
 		params.scheduler = recorder
-		params.configURL = configURL
+		params.configURL = httpsConfigURL
 		params.timeout = fetchTimeout
 		s, err := standard.New(ctx, params.options()...)
 		require.NoError(t, err)
 		require.Equal(t, byte(0x11), feeRecipientByte(t, s))
 
-		majordomoSvc.hang(configURL)
+		majordomoSvc.hang(httpsConfigURL)
 		started := time.Now()
 		recorder.job(t, "Fetch relay execution configuration").job(ctx)
 
 		require.Equal(t, fetchTimeout, time.Since(started), "time taken by the refresh")
-		require.Equal(t, 2, majordomoSvc.requests(configURL))
+		require.Equal(t, 2, majordomoSvc.requests(httpsConfigURL))
 		require.Equal(t, byte(0x11), feeRecipientByte(t, s))
 
 		// The next refresh is bounded afresh, and takes the configuration once the server answers.
-		majordomoSvc.respond(configURL, feeRecipient2)
+		majordomoSvc.respond(httpsConfigURL, feeRecipient2)
 		recorder.job(t, "Fetch relay execution configuration").job(ctx)
 		require.Equal(t, byte(0x22), feeRecipientByte(t, s))
 	})
@@ -261,22 +271,22 @@ func TestRefreshFailureAfterTimeout(t *testing.T) {
 		ctx := context.Background()
 		capture := logger.NewLogCapture()
 		majordomoSvc := newRecordingMajordomo()
-		majordomoSvc.respond(configURL, feeRecipient1)
+		majordomoSvc.respond(httpsConfigURL, feeRecipient1)
 		recorder := &recordingScheduler{}
 		params := newGoodParams()
 		params.logLevel = zerolog.TraceLevel
 		params.majordomo = majordomoSvc
 		params.scheduler = recorder
-		params.configURL = configURL
+		params.configURL = httpsConfigURL
 		params.timeout = fetchTimeout
 		s, err := standard.New(ctx, params.options()...)
 		require.NoError(t, err)
 		refresh := recorder.job(t, "Fetch relay execution configuration").job
 
-		majordomoSvc.hang(configURL)
+		majordomoSvc.hang(httpsConfigURL)
 		refresh(ctx)
 
-		majordomoSvc.fail(configURL, errors.New("source unavailable"))
+		majordomoSvc.fail(httpsConfigURL, errors.New("source unavailable"))
 		started := time.Now()
 		refresh(ctx)
 
@@ -292,6 +302,8 @@ func TestRefreshFailureAfterTimeout(t *testing.T) {
 // TestFetchDeadline shows that with a timeout every request of a fetch has the deadline of the fetch, whatever
 // the source, and that without one a request has none.  Each request takes a second, so the later requests of a fetch
 // are made when the time has moved on, and a deadline that is set for each request is told from one for the fetch.
+// The test looks at the context that majordomo is given, and not at what the confidant of a location does with it, so
+// the locations are any.
 func TestFetchDeadline(t *testing.T) {
 	const (
 		httpURL         = "https://config.example/execution"
