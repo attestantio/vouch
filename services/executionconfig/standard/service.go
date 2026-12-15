@@ -49,7 +49,7 @@ type Service struct {
 	fallbacks                  beaconblockproposer.Fallbacks
 	activeUntil                phase0.Epoch
 	warnMinValue               bool
-	// timeout is the longest that a fetch of the configuration can take.  If it is zero there is no limit.  It bounds the
+	// timeout is the deadline of a fetch of the configuration.  If it is zero there is no deadline.  It bounds the
 	// requests that majordomo makes with the context of the request, which WithTimeout says more of.
 	timeout time.Duration
 	// executionConfig is the latest configuration fetched, or an empty one that resolves every value from the

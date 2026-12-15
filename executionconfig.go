@@ -62,7 +62,7 @@ type executionConfigSource struct {
 	clientKeyURL  string
 	caCertURL     string
 	fallbacks     beaconblockproposer.Fallbacks
-	// timeout is the longest that a fetch can take.  If it is zero there is no limit.  It bounds the requests that
+	// timeout is the deadline of a fetch.  If it is zero there is no deadline.  It bounds the requests that
 	// majordomo makes with the context of the request, which standardexecutionconfig.WithTimeout says more of.
 	timeout time.Duration
 }
@@ -182,7 +182,7 @@ func readBuilderConfigSource(feeRecipientNeeded bool) (*executionConfigSource, e
 	}, nil
 }
 
-// builderConfigTimeout returns the longest that a fetch of the builder configuration can take.  Without the setting
+// builderConfigTimeout returns the deadline of a fetch of the builder configuration.  Without the setting
 // there is no limit, as there is none for the fetch of the block relay, and the timeout that applies to everything is
 // not used.  A setting must be a positive duration with a unit, such as 5s: viper would read a number without a unit as
 // nanoseconds, and a duration that it cannot parse as 0, so the setting is parsed here and not by viper.

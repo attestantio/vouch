@@ -174,7 +174,7 @@ func WithMinValueWarning(warn bool) Parameter {
 	})
 }
 
-// WithTimeout sets the longest that a fetch of the execution configuration can take, including the first, which New
+// WithTimeout sets the deadline of a fetch of the execution configuration, including the first, which New
 // carries out.  A fetch that takes longer fails like any other.  Without it a fetch has no deadline.
 // The limit is the deadline of the context of each request that the fetch makes, so it holds only where majordomo
 // honours the context.  In majordomo v1.1.2 it does for requests to an http or https location, except the read of the
