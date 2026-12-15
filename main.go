@@ -2449,6 +2449,12 @@ func uint64Setting(key string) (uint64, error) {
 	}
 	value, valid := parseUint64(raw)
 	if !valid {
+		// A JSON number that a float64 cannot hold exactly is not the number that the file says, and a string is read as it is.
+		if number, isFloat := raw.(float64); isFloat && number >= firstAmbiguousFloat {
+			return 0, fmt.Errorf("%s: invalid value %s; too large to read exactly from a JSON number, so write it as a string",
+				key, strconv.FormatFloat(number, 'f', -1, 64))
+		}
+
 		return 0, fmt.Errorf("%s: invalid value %v; must be a non-negative integer", key, raw)
 	}
 
