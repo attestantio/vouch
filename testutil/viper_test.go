@@ -41,14 +41,28 @@ func TestIsolateViper(t *testing.T) {
 	})
 
 	t.Run("ReadsOnlyTheEnvironmentOfTheTest", func(t *testing.T) {
-		testutil.IsolateViper(t)
-		// The prefix of this test is TEST_ and its name, in capitals and with underscores.
-		t.Setenv("TEST_TESTISOLATEVIPER_READSONLYTHEENVIRONMENTOFTHETEST_SOME_KEY", "from the test")
+		prefix := testutil.IsolateViper(t)
+		t.Setenv(prefix+"_SOME_KEY", "from the test")
 		t.Setenv("TEST_TESTISOLATEVIPER_ANOTHERTEST_OTHER_KEY", "from another test")
 		t.Setenv("VOUCH_OTHER_KEY", "from Vouch")
 
 		require.Equal(t, "from the test", viper.GetString("some.key"))
 		require.Equal(t, "from the test", viper.GetString("some-key"))
 		require.Empty(t, viper.GetString("other.key"))
+	})
+
+	t.Run("GivesEachTestAPrefixOfItsOwn", func(t *testing.T) {
+		// Names that differ only in what an underscore stands for have the same name in capitals and underscores.
+		prefixes := make(map[string]string)
+		for _, name := range []string{"Case-A", "Case_A", "case-a"} {
+			t.Run(name, func(t *testing.T) {
+				prefixes[name] = testutil.IsolateViper(t)
+			})
+		}
+
+		require.Len(t, prefixes, 3)
+		require.NotEqual(t, prefixes["Case-A"], prefixes["Case_A"])
+		require.NotEqual(t, prefixes["Case-A"], prefixes["case-a"])
+		require.NotEqual(t, prefixes["Case_A"], prefixes["case-a"])
 	})
 }
