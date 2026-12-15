@@ -564,8 +564,16 @@ func TestStartExecutionConfigFetchersWarning(t *testing.T) {
 		&executionConfigSources{blockRelay: source, builderConfig: source})
 	require.NoError(t, err)
 
-	require.True(t, capture.HasLog(map[string]any{"message": minValueWarning, "name": "builderconfig"}), "builderconfig does not warn")
-	require.False(t, capture.HasLog(map[string]any{"message": minValueWarning, "name": "relay"}), "relay warns")
+	// There is one warning, and it is the builder configuration's: the block relay does not warn, and neither does the
+	// builder configuration twice.
+	var warnings []map[string]any
+	for _, entry := range capture.Entries() {
+		if entry["message"] == minValueWarning {
+			warnings = append(warnings, entry)
+		}
+	}
+	require.Len(t, warnings, 1, "warnings of min_value")
+	require.Equal(t, "builderconfig", warnings[0]["name"], "fetcher that warns")
 }
 
 // TestStartExecutionConfigFetchersLabels shows that the fetchers for the check of a proposer configuration are labelled
