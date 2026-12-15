@@ -38,6 +38,7 @@ import (
 	nullmetrics "github.com/attestantio/vouch/services/metrics/null"
 	standardproposalpreparer "github.com/attestantio/vouch/services/proposalpreparer/standard"
 	"github.com/attestantio/vouch/services/scheduler"
+	mockscheduler "github.com/attestantio/vouch/services/scheduler/mock"
 	"github.com/attestantio/vouch/testing/logger"
 	"github.com/attestantio/vouch/testutil"
 	"github.com/attestantio/vouch/util"
@@ -462,6 +463,7 @@ func TestBuilderConfigTimeoutSetting(t *testing.T) {
 			require.NoError(t, viper.ReadConfig(strings.NewReader(blockRelayYAML+test.yaml)))
 			sources, err := readExecutionConfigSources(beforeFork)
 			require.NoError(t, err)
+			viper.Set("builderconfig.log-level", "none")
 
 			synctest.Test(t, func(t *testing.T) {
 				majordomo := &fetchRecorder{config: `{"version":2}`}
@@ -470,7 +472,7 @@ func TestBuilderConfigTimeoutSetting(t *testing.T) {
 				_, err := startBuilderConfig(context.Background(),
 					majordomo,
 					nullmetrics.New(),
-					&jobRecorder{},
+					mockscheduler.New(),
 					newTestChainTime(t),
 					mockaccountmanager.NewValidatingAccountsProvider(),
 					sources.builderConfig)
@@ -562,7 +564,7 @@ func TestStartRelayConfigLogLevel(t *testing.T) {
 			_, err := startRelayConfig(context.Background(),
 				&fetchRecorder{config: `{"version":2}`},
 				nullmetrics.New(),
-				&jobRecorder{},
+				mockscheduler.New(),
 				newTestChainTime(t),
 				mockaccountmanager.NewValidatingAccountsProvider(),
 				&executionConfigSource{
@@ -609,7 +611,8 @@ func TestStartExecutionConfigFetchersWarning(t *testing.T) {
 		}
 	}
 	require.Len(t, warnings, 1, "warnings of min_value")
-	require.Equal(t, "builderconfig", warnings[0]["name"], "fetcher that warns")
+	// It is a warning, and the fetcher of the builder configuration gives it.
+	require.True(t, capture.HasLog(map[string]any{"message": minValueWarning, "level": "warn", "service": "executionconfig", "name": "builderconfig"}), "%v", warnings)
 }
 
 // TestStartExecutionConfigFetchersLabels shows that the fetchers for the check of a proposer configuration are labelled
