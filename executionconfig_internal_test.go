@@ -828,14 +828,32 @@ func TestReadExecutionConfigSourcesJSON(t *testing.T) {
 			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 200000000},
 		},
 		{
-			// The largest float64 whole number that is exact.
+			// The largest whole number that a float64 tells from its neighbour.
+			name: "TwoToThe53MinusOne",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"fallback-min-bid": 9007199254740991}
+}`,
+			blockRelay:    beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 60000000, BuilderBoostFactor: 100},
+			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 200000000, MinBid: 9007199254740991, BuilderBoostFactor: 100},
+		},
+		{
+			// The first whole number that a float64 cannot tell from its neighbour: 2^53 + 1 is read as 2^53.
 			name: "TwoToThe53",
 			json: `{
   "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
   "builderconfig": {"fallback-min-bid": 9007199254740992}
 }`,
-			blockRelay:    beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 60000000, BuilderBoostFactor: 100},
-			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 200000000, MinBid: 9007199254740992, BuilderBoostFactor: 100},
+			err: "builderconfig.fallback-min-bid: invalid value 9.007199254740992e+15; must be a non-negative integer",
+		},
+		{
+			// What the file says is 2^53 + 1, which the decoder reads as 2^53, so it is not what Vouch would use.
+			name: "TwoToThe53PlusOne",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"fallback-min-bid": 9007199254740993}
+}`,
+			err: "builderconfig.fallback-min-bid: invalid value 9.007199254740992e+15; must be a non-negative integer",
 		},
 		{
 			// The next float64 above 2^53, which is a whole number but not one that the file can be taken to mean.

@@ -2435,8 +2435,9 @@ func selectBuilderBidProvider(ctx context.Context,
 	return provider, nil
 }
 
-// maxExactFloat is the largest whole number that a float64 holds exactly, 2^53.
-const maxExactFloat = 1 << 53
+// firstAmbiguousFloat is 2^53, the first whole number that a float64 cannot tell from its neighbour: 2^53+1 is read
+// as 2^53.  Below it, each whole number has a float64 of its own.
+const firstAmbiguousFloat = 1 << 53
 
 // uint64Setting returns the named setting as an unsigned integer.
 // Unlike viper.GetUint64 it rejects unset values and values that are not non-negative integers, rather than returning 0.
@@ -2464,9 +2465,9 @@ func parseUint64(raw any) (uint64, bool) {
 	}
 
 	// A JSON configuration file gives every number as a float64.  Printing one of a million or more gives
-	// exponent form, which is not an integer to parse, so use the float itself, if it is a whole number that
-	// it holds exactly.
-	if number < 0 || number > maxExactFloat || number != math.Trunc(number) {
+	// exponent form, which is not an integer to parse, so use the float itself, if it is a whole number below
+	// firstAmbiguousFloat, where it is the number that the file says.
+	if number < 0 || number >= firstAmbiguousFloat || number != math.Trunc(number) {
 		return 0, false
 	}
 
