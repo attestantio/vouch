@@ -146,6 +146,8 @@ type majordomoCall struct {
 	clientCert any
 	clientKey  any
 	caCert     any
+	// at is when the request was made.
+	at time.Time
 	// deadline is when the request has to be done, if it has to be.
 	deadline    time.Time
 	hasDeadline bool
@@ -160,7 +162,10 @@ type recordingMajordomo struct {
 	// then fail as the HTTP confidant does for a request that it could not complete: with majordomo.ErrNotFound, and
 	// not with the error of the context.
 	hanging map[string]bool
-	calls   []majordomoCall
+	// delay is how long a request that does not hang takes, as one to a slow server does.  It moves the time on, so a
+	// test that sets it runs in a synctest bubble.
+	delay time.Duration
+	calls []majordomoCall
 }
 
 func newRecordingMajordomo() *recordingMajordomo {
@@ -235,12 +240,14 @@ func (m *recordingMajordomo) Fetch(ctx context.Context, key string) ([]byte, err
 		clientCert:  ctx.Value(&httpconfidant.ClientCert{}),
 		clientKey:   ctx.Value(&httpconfidant.ClientKey{}),
 		caCert:      ctx.Value(&httpconfidant.CACert{}),
+		at:          time.Now(),
 		deadline:    deadline,
 		hasDeadline: hasDeadline,
 	})
 	hanging := m.hanging[key]
 	err, failing := m.errs[key]
 	response := m.responses[key]
+	delay := m.delay
 	m.mutex.Unlock()
 
 	// Wait without the lock, so that the test can use the double meanwhile.
@@ -249,6 +256,7 @@ func (m *recordingMajordomo) Fetch(ctx context.Context, key string) ([]byte, err
 
 		return nil, majordomo.ErrNotFound
 	}
+	time.Sleep(delay)
 	if failing {
 		return nil, err
 	}

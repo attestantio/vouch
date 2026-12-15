@@ -283,16 +283,23 @@ type fetchRecorder struct {
 	mutex  sync.Mutex
 	keys   []string
 	config string
-	// deadlines are the deadlines of the requests, in the order of keys.  A request without one has the zero time.
+	// delay is how long a request takes.  It moves the time on, so a test that sets it runs in a synctest bubble.
+	delay time.Duration
+	// times are when the requests were made, and deadlines are their deadlines, in the order of keys.  A request
+	// without a deadline has the zero time.
+	times     []time.Time
 	deadlines []time.Time
 }
 
 func (m *fetchRecorder) Fetch(ctx context.Context, key string) ([]byte, error) {
 	deadline, _ := ctx.Deadline()
 	m.mutex.Lock()
-	defer m.mutex.Unlock()
 	m.keys = append(m.keys, key)
+	m.times = append(m.times, time.Now())
 	m.deadlines = append(m.deadlines, deadline)
+	m.mutex.Unlock()
+
+	time.Sleep(m.delay)
 
 	return []byte(m.config), nil
 }
@@ -336,8 +343,11 @@ func newTestChainTimeAt(t *testing.T, genesis time.Time) *standardchaintime.Serv
 	return chainTime
 }
 
-// TestStartExecutionConfigFetcher shows that a fetcher starts with everything that its source holds.
+// TestStartExecutionConfigFetcher shows that a fetcher starts with everything that its source holds, and that the
+// requests of its first fetch share the one deadline that the timeout of the source gives the fetch.
 func TestStartExecutionConfigFetcher(t *testing.T) {
+	const requestDuration = time.Second
+
 	ctx := context.Background()
 	source := &executionConfigSource{
 		configURL:     "https://config.example/proposers",
@@ -397,43 +407,49 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 			// the log level of blockrelay.
 			viper.Set("builderconfig.log-level", "trace")
 			viper.Set("blockrelay.log-level", "trace")
-			capture := logger.NewLogCapture()
-			majordomo := &fetchRecorder{config: config}
-			jobs := &jobRecorder{}
 
-			before := time.Now()
-			provider, err := test.start(t, ctx, majordomo, jobs, withTimeout(source, test.timeout))
-			after := time.Now()
-			require.NoError(t, err)
+			// The time stands still in a bubble until every goroutine waits, so each request that takes a second moves it
+			// on by that, and the deadlines can be told exactly.
+			synctest.Test(t, func(t *testing.T) {
+				capture := logger.NewLogCapture()
+				majordomo := &fetchRecorder{config: config, delay: requestDuration}
+				jobs := &jobRecorder{}
 
-			// The locations, in the order in which they are needed to fetch from a server that asks for a client
-			// certificate.
-			require.Equal(t, []string{
-				"file:///certs/client.crt",
-				"file:///certs/client.key",
-				"file:///certs/ca.crt",
-				"https://config.example/proposers",
-			}, majordomo.keys)
-			// Each request is limited by the timeout of the source, or by nothing if the source has none.
-			for i, deadline := range majordomo.deadlines {
-				if test.timeout == 0 {
-					require.True(t, deadline.IsZero(), "request for %s has a deadline", majordomo.keys[i])
-				} else {
-					require.WithinRange(t, deadline, before.Add(test.timeout), after.Add(test.timeout), "deadline of the request for %s", majordomo.keys[i])
+				started := time.Now()
+				provider, err := test.start(t, ctx, majordomo, jobs, withTimeout(source, test.timeout))
+				require.NoError(t, err)
+
+				// The locations, in the order in which they are needed to fetch from a server that asks for a client
+				// certificate.
+				require.Equal(t, []string{
+					"file:///certs/client.crt",
+					"file:///certs/client.key",
+					"file:///certs/ca.crt",
+					"https://config.example/proposers",
+				}, majordomo.keys)
+				// The requests are made a second apart.  Each is limited by the timeout of the source, from the start of the
+				// fetch and not from its own, or by nothing if the source has none.
+				for i, deadline := range majordomo.deadlines {
+					require.Equal(t, started.Add(time.Duration(i)*requestDuration), majordomo.times[i], "time of the request for %s", majordomo.keys[i])
+					if test.timeout == 0 {
+						require.True(t, deadline.IsZero(), "request for %s has a deadline", majordomo.keys[i])
+					} else {
+						require.Equal(t, started.Add(test.timeout), deadline, "deadline of the request for %s", majordomo.keys[i])
+					}
 				}
-			}
-			require.Equal(t, []string{test.job}, jobs.names)
-			require.Equal(t, []string{test.job}, jobs.classes)
-			require.True(t, capture.HasLog(map[string]any{"service": test.service, "impl": "standard", "name": test.fetcher, "message": "Obtained configuration"}), "log lines of the fetcher")
-			require.Equal(t, test.warns, capture.HasLog(map[string]any{"message": minValueWarning}))
+				require.Equal(t, []string{test.job}, jobs.names)
+				require.Equal(t, []string{test.job}, jobs.classes)
+				require.True(t, capture.HasLog(map[string]any{"service": test.service, "impl": "standard", "name": test.fetcher, "message": "Obtained configuration"}), "log lines of the fetcher")
+				require.Equal(t, test.warns, capture.HasLog(map[string]any{"message": minValueWarning}))
 
-			// What the configuration does not say comes from the fallbacks.
-			proposerConfig, err := provider.ProposerConfig(ctx, newTestAccount(t), phase0.BLSPubKey{})
-			require.NoError(t, err)
-			require.Equal(t, source.fallbacks.FeeRecipient, proposerConfig.FeeRecipient)
-			require.Equal(t, source.fallbacks.GasLimit, proposerConfig.GasLimit)
-			require.Equal(t, phase0.Gwei(7), proposerConfig.EPBSBuilderConfig.MinBid)
-			require.Equal(t, uint64(95), proposerConfig.EPBSBuilderConfig.BuilderBoostFactor)
+				// What the configuration does not say comes from the fallbacks.
+				proposerConfig, err := provider.ProposerConfig(ctx, newTestAccount(t), phase0.BLSPubKey{})
+				require.NoError(t, err)
+				require.Equal(t, source.fallbacks.FeeRecipient, proposerConfig.FeeRecipient)
+				require.Equal(t, source.fallbacks.GasLimit, proposerConfig.GasLimit)
+				require.Equal(t, phase0.Gwei(7), proposerConfig.EPBSBuilderConfig.MinBid)
+				require.Equal(t, uint64(95), proposerConfig.EPBSBuilderConfig.BuilderBoostFactor)
+			})
 		})
 	}
 }
