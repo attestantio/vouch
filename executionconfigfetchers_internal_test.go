@@ -440,6 +440,56 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 	}
 }
 
+// TestBuilderConfigTimeoutSetting shows what the setting of the timeout makes of the requests of the first fetch of the
+// builder configuration.  Without it they have no deadline, whatever the timeout that applies to everything is, and
+// with it they have the deadline of the fetch.
+func TestBuilderConfigTimeoutSetting(t *testing.T) {
+	tests := []struct {
+		name string
+		yaml string
+		// deadline is how long after the start of the fetch its requests have to be done, if they have to be.
+		deadline time.Duration
+	}{
+		{name: "NotSet", yaml: "timeout: '2s'\n"},
+		{name: "Set", yaml: "builderconfig:\n  timeout: '8s'\n", deadline: 8 * time.Second},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			testutil.IsolateViper(t)
+			setExecutionConfigDefaults()
+			viper.SetConfigType("yaml")
+			require.NoError(t, viper.ReadConfig(strings.NewReader(blockRelayYAML+test.yaml)))
+			sources, err := readExecutionConfigSources(beforeFork)
+			require.NoError(t, err)
+
+			synctest.Test(t, func(t *testing.T) {
+				majordomo := &fetchRecorder{config: `{"version":2}`}
+
+				started := time.Now()
+				_, err := startBuilderConfig(context.Background(),
+					majordomo,
+					nullmetrics.New(),
+					&jobRecorder{},
+					newTestChainTime(t),
+					mockaccountmanager.NewValidatingAccountsProvider(),
+					sources.builderConfig)
+				require.NoError(t, err)
+
+				// The certificate, key and CA certificate, and the configuration.
+				require.Len(t, majordomo.deadlines, 4, "requests of the fetch")
+				for i, deadline := range majordomo.deadlines {
+					if test.deadline == 0 {
+						require.True(t, deadline.IsZero(), "request for %s has a deadline", majordomo.keys[i])
+					} else {
+						require.Equal(t, started.Add(test.deadline), deadline, "deadline of the request for %s", majordomo.keys[i])
+					}
+				}
+			})
+		})
+	}
+}
+
 // TestStartExecutionConfigFetcherFailure shows that a fetcher that cannot start says which one, and why.
 func TestStartExecutionConfigFetcherFailure(t *testing.T) {
 	errScheduler := errors.New("scheduler failed")

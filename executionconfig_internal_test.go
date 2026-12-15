@@ -117,12 +117,8 @@ var (
 			GasLimit:           200000000,
 			BuilderBoostFactor: 100,
 		},
-		timeout: defaultBuilderConfigTimeout,
 	}
 )
-
-// defaultBuilderConfigTimeout is the timeout of a fetch of the builder configuration that nothing sets.
-const defaultBuilderConfigTimeout = 5 * time.Second
 
 // withTimeout returns the source with another timeout.
 func withTimeout(source *executionConfigSource, timeout time.Duration) *executionConfigSource {
@@ -223,7 +219,6 @@ builderconfig:
 					MinBid:             7,
 					BuilderBoostFactor: 95,
 				},
-				timeout: defaultBuilderConfigTimeout,
 			},
 		},
 
@@ -312,7 +307,35 @@ builderconfig:
 			}),
 		},
 
-		// The timeout is that of the builder configuration, and only of it.
+		// The timeout is that of the builder configuration, and only of it.  Without it a fetch has no limit, whatever the
+		// timeout that applies to everything is.
+		{
+			name:     "TimeoutNotSetIsNoLimit",
+			schedule: beforeFork,
+			yaml:     blockRelayYAML,
+
+			blockRelay:    blockRelaySource,
+			builderConfig: inheritedBuilderConfigSource,
+		},
+		{
+			name:     "GlobalTimeoutIsNotTheTimeout",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+timeout: '3s'
+`,
+			blockRelay:    blockRelaySource,
+			builderConfig: inheritedBuilderConfigSource,
+		},
+		{
+			// The timeout that applies to everything is not read, so a value of it that is not valid is not blamed on this one.
+			name:     "InvalidGlobalTimeoutIsNotRead",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+timeout: '-1s'
+`,
+			blockRelay:    blockRelaySource,
+			builderConfig: inheritedBuilderConfigSource,
+		},
 		{
 			name:     "TimeoutSet",
 			schedule: beforeFork,
@@ -352,18 +375,9 @@ builderconfig:
 			blockRelay:    blockRelaySource,
 			builderConfig: inheritedBuilderConfigSource,
 		},
-		{
-			// A timeout of 0 takes the timeout that applies to everything.
-			name:     "TimeoutOfZeroTakesTheGlobalTimeout",
-			schedule: beforeFork,
-			yaml: blockRelayYAML + `
-builderconfig:
-  timeout: 0
-timeout: '3s'
-`,
-			blockRelay:    blockRelaySource,
-			builderConfig: withTimeout(inheritedBuilderConfigSource, 3*time.Second),
-		},
+
+		// A timeout that is set is a positive duration with a unit, whatever the form that it is set in.  Viper would read a
+		// number without a unit as nanoseconds, and a duration that it cannot parse as 0, which is no timeout at all.
 		{
 			name:     "TimeoutNegative",
 			schedule: notScheduled,
@@ -371,17 +385,77 @@ timeout: '3s'
 builderconfig:
   timeout: '-1s'
 `,
-			err: "builderconfig.timeout: invalid value -1s; must be a positive duration",
+			err: "builderconfig.timeout: invalid value -1s; must be a positive duration with a unit, such as 5s",
 		},
 		{
-			// With no timeout of its own and none that applies to everything, a fetch would have no limit.
-			name:     "TimeoutOfZeroWithoutGlobalTimeout",
+			name:     "TimeoutOfZero",
 			schedule: beforeFork,
 			yaml: blockRelayYAML + `
 builderconfig:
   timeout: 0
 `,
-			err: "builderconfig.timeout: invalid value 0s; must be a positive duration",
+			err: "builderconfig.timeout: invalid value 0; must be a positive duration with a unit, such as 5s",
+		},
+		{
+			name:     "TimeoutOfZeroSeconds",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+builderconfig:
+  timeout: '0s'
+`,
+			err: "builderconfig.timeout: invalid value 0s; must be a positive duration with a unit, such as 5s",
+		},
+		{
+			name:     "TimeoutWithoutUnit",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+builderconfig:
+  timeout: 5
+`,
+			err: "builderconfig.timeout: invalid value 5; must be a positive duration with a unit, such as 5s",
+		},
+		{
+			name:     "TimeoutStringWithoutUnit",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+builderconfig:
+  timeout: '5'
+`,
+			err: "builderconfig.timeout: invalid value 5; must be a positive duration with a unit, such as 5s",
+		},
+		{
+			name:     "TimeoutWithoutUnitByEnvironment",
+			schedule: beforeFork,
+			yaml:     blockRelayYAML,
+			env:      map[string]string{"BUILDERCONFIG_TIMEOUT": "5"},
+			err:      "builderconfig.timeout: invalid value 5; must be a positive duration with a unit, such as 5s",
+		},
+		{
+			name:     "TimeoutWithUnknownUnit",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+builderconfig:
+  timeout: '5sec'
+`,
+			err: "builderconfig.timeout: invalid value 5sec; must be a positive duration with a unit, such as 5s",
+		},
+		{
+			name:     "TimeoutWithSpaceBeforeUnit",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+builderconfig:
+  timeout: '5 s'
+`,
+			err: "builderconfig.timeout: invalid value 5 s; must be a positive duration with a unit, such as 5s",
+		},
+		{
+			name:     "TimeoutEmpty",
+			schedule: beforeFork,
+			yaml: blockRelayYAML + `
+builderconfig:
+  timeout: ''
+`,
+			err: "builderconfig.timeout: invalid value ; must be a positive duration with a unit, such as 5s",
 		},
 
 		// An explicit empty value is a value.
@@ -632,7 +706,7 @@ builderconfig:
 			}},
 			builderConfig: &executionConfigSource{fallbacks: beaconblockproposer.Fallbacks{
 				FeeRecipient: addressOf(0x02), GasLimit: 200000000, BuilderBoostFactor: 100,
-			}, timeout: defaultBuilderConfigTimeout},
+			}},
 		},
 		{
 			name:     "NoFeeRecipientStartedAtFork",
@@ -653,7 +727,7 @@ builderconfig:
 `,
 			builderConfig: &executionConfigSource{fallbacks: beaconblockproposer.Fallbacks{
 				FeeRecipient: addressOf(0x02), GasLimit: 200000000, BuilderBoostFactor: 100,
-			}, timeout: defaultBuilderConfigTimeout},
+			}},
 		},
 		{
 			name:     "BuilderConfigFeeRecipientOnlyForkAtGenesis",
@@ -664,7 +738,7 @@ builderconfig:
 `,
 			builderConfig: &executionConfigSource{fallbacks: beaconblockproposer.Fallbacks{
 				FeeRecipient: addressOf(0x02), GasLimit: 200000000, BuilderBoostFactor: 100,
-			}, timeout: defaultBuilderConfigTimeout},
+			}},
 		},
 
 		// A bad fee recipient is named by the key that gave it.
@@ -745,7 +819,7 @@ builderconfig:
 			yaml:     "blockrelay:\n  fallback-fee-recipient: '0xZZ'\nbuilderconfig:\n  fallback-fee-recipient: '" + feeRecipientB + "'\n",
 			builderConfig: &executionConfigSource{fallbacks: beaconblockproposer.Fallbacks{
 				FeeRecipient: addressOf(0x02), GasLimit: 200000000, BuilderBoostFactor: 100,
-			}, timeout: defaultBuilderConfigTimeout},
+			}},
 		},
 	}
 
@@ -789,7 +863,9 @@ func TestReadExecutionConfigSourcesJSON(t *testing.T) {
 		json          string
 		blockRelay    beaconblockproposer.Fallbacks
 		builderConfig beaconblockproposer.Fallbacks
-		err           string
+		// timeout is the timeout of the builder configuration, which is none unless the file sets it.
+		timeout time.Duration
+		err     string
 	}{
 		{
 			name: "BlockRelayGasLimitOfAMillionOrMore",
@@ -931,6 +1007,33 @@ func TestReadExecutionConfigSourcesJSON(t *testing.T) {
 }`,
 			err: "builderconfig.fallback-builder-boost-factor: invalid value true; must be a non-negative integer",
 		},
+		{
+			name: "TimeoutWithUnit",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"timeout": "8s"}
+}`,
+			blockRelay:    beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 60000000, BuilderBoostFactor: 100},
+			builderConfig: beaconblockproposer.Fallbacks{FeeRecipient: addressOf(0x01), GasLimit: 200000000, BuilderBoostFactor: 100},
+			timeout:       8 * time.Second,
+		},
+		{
+			// The decoder gives a number as a float64, which is nanoseconds to viper.
+			name: "TimeoutWithoutUnit",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"timeout": 5}
+}`,
+			err: "builderconfig.timeout: invalid value 5; must be a positive duration with a unit, such as 5s",
+		},
+		{
+			name: "TimeoutOfZero",
+			json: `{
+  "blockrelay": {"fallback-fee-recipient": "` + feeRecipientA + `"},
+  "builderconfig": {"timeout": 0}
+}`,
+			err: "builderconfig.timeout: invalid value 0; must be a positive duration with a unit, such as 5s",
+		},
 	}
 
 	for _, test := range tests {
@@ -954,12 +1057,13 @@ func TestReadExecutionConfigSourcesJSON(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, test.blockRelay, sources.blockRelay.fallbacks, "block relay fallbacks")
 			require.Equal(t, test.builderConfig, sources.builderConfig.fallbacks, "builder configuration fallbacks")
+			require.Equal(t, test.timeout, sources.builderConfig.timeout, "builder configuration timeout")
 		})
 	}
 }
 
 // TestExecutionConfigDefaults shows the defaults that take part in the settings.  A setting that falls back on
-// another has no default, as a default counts as set.
+// another has no default, as a default counts as set, and neither has the timeout, which is no limit until it is set.
 func TestExecutionConfigDefaults(t *testing.T) {
 	viper.Reset()
 	t.Cleanup(viper.Reset)
@@ -970,8 +1074,8 @@ func TestExecutionConfigDefaults(t *testing.T) {
 	require.Equal(t, uint64(200000000), viper.GetUint64("builderconfig.fallback-gas-limit"))
 	require.Equal(t, uint64(0), viper.GetUint64("builderconfig.fallback-min-bid"))
 	require.Equal(t, uint64(100), viper.GetUint64("builderconfig.fallback-builder-boost-factor"))
-	require.Equal(t, 5*time.Second, viper.GetDuration("builderconfig.timeout"))
 	for _, key := range []string{
+		"builderconfig.timeout",
 		"builderconfig.fallback-fee-recipient",
 		"builderconfig.config.url",
 		"builderconfig.config.client-cert",
