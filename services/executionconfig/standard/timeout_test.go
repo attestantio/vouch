@@ -278,13 +278,15 @@ func TestRefreshFailureAfterTimeout(t *testing.T) {
 }
 
 // TestFetchDeadline shows that with a timeout every request of a fetch has the deadline of the fetch, whatever
-// the source, and that without one a request has none.
+// the source, and that without one a request has none.  Each request takes a second, so the later requests of a fetch
+// are made when the time has moved on, and a deadline that is set for each request is told from one for the fetch.
 func TestFetchDeadline(t *testing.T) {
 	const (
-		httpURL = "https://config.example/execution"
-		certURL = "file:///client.crt"
-		keyURL  = "file:///client.key"
-		caURL   = "file:///ca.crt"
+		httpURL         = "https://config.example/execution"
+		certURL         = "file:///client.crt"
+		keyURL          = "file:///client.key"
+		caURL           = "file:///ca.crt"
+		requestDuration = time.Second
 	)
 
 	tests := []struct {
@@ -340,6 +342,7 @@ func TestFetchDeadline(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				majordomoSvc := newRecordingMajordomo()
+				majordomoSvc.delay = requestDuration
 				for _, location := range test.requested {
 					majordomoSvc.respond(location, feeRecipient1)
 				}
@@ -353,8 +356,9 @@ func TestFetchDeadline(t *testing.T) {
 				require.NoError(t, err)
 
 				var requested []string
-				for _, call := range majordomoSvc.calls {
+				for i, call := range majordomoSvc.calls {
 					requested = append(requested, call.key)
+					require.Equal(t, started.Add(time.Duration(i)*requestDuration), call.at, "time of the request for %s", call.key)
 					require.Equal(t, test.timeout != 0, call.hasDeadline, "deadline of the request for %s", call.key)
 					if test.timeout != 0 {
 						require.Equal(t, started.Add(test.timeout), call.deadline, "deadline of the request for %s", call.key)
