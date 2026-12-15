@@ -126,7 +126,7 @@ func startExecutionConfigFetchers(ctx context.Context,
 	var blockRelay, builderConfig blockrelay.ExecutionConfigProvider
 	var err error
 	if sources.blockRelay != nil {
-		blockRelay, err = startExecutionConfigFetcher(ctx, "relay", majordomo, monitor, scheduler, chainTime, accountManager, sources.blockRelay, false)
+		blockRelay, err = startRelayConfig(ctx, majordomo, monitor, scheduler, chainTime, accountManager, sources.blockRelay)
 		if err != nil {
 			return nil, nil, err
 		}

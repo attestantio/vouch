@@ -303,6 +303,25 @@ func startExecutionConfig(sources *executionConfigSources,
 	return providers, auctioneer, nil
 }
 
+// startRelayConfig starts the fetcher of the execution configuration that applies before Gloas.  It has the log
+// lines and the scheduler job that the fetch of the block relay has when Vouch runs.
+func startRelayConfig(ctx context.Context,
+	majordomo majordomo.Service,
+	monitor metrics.Service,
+	scheduler scheduler.Service,
+	chainTime chaintime.Service,
+	accountManager accountmanager.Service,
+	source *executionConfigSource,
+) (
+	blockrelay.ExecutionConfigProvider,
+	error,
+) {
+	return startExecutionConfigFetcher(ctx, "relay", majordomo, monitor, scheduler, chainTime, accountManager, source, false,
+		standardexecutionconfig.WithLogService("blockrelay"),
+		standardexecutionconfig.WithJobName("Fetch execution configuration"),
+	)
+}
+
 // startBuilderConfig starts the fetcher of the execution configuration that applies from Gloas.
 func startBuilderConfig(ctx context.Context,
 	majordomo majordomo.Service,
@@ -320,7 +339,7 @@ func startBuilderConfig(ctx context.Context,
 
 // startExecutionConfigFetcher starts a fetcher of the execution configuration of a source.  The name of the fetcher
 // is also the module of which it takes its log level.  A fetcher that warns of min_value is one for Gloas, which
-// ignores it.
+// ignores it.  Any further parameters go to the fetcher service.
 func startExecutionConfigFetcher(ctx context.Context,
 	name string,
 	majordomo majordomo.Service,
@@ -330,11 +349,12 @@ func startExecutionConfigFetcher(ctx context.Context,
 	accountManager accountmanager.Service,
 	source *executionConfigSource,
 	warnMinValue bool,
+	params ...standardexecutionconfig.Parameter,
 ) (
 	blockrelay.ExecutionConfigProvider,
 	error,
 ) {
-	provider, err := standardexecutionconfig.New(ctx,
+	provider, err := standardexecutionconfig.New(ctx, append([]standardexecutionconfig.Parameter{
 		standardexecutionconfig.WithLogLevel(util.LogLevel(name)),
 		standardexecutionconfig.WithName(name),
 		standardexecutionconfig.WithMonitor(monitor),
@@ -349,7 +369,7 @@ func startExecutionConfigFetcher(ctx context.Context,
 		standardexecutionconfig.WithFallbacks(source.fallbacks),
 		standardexecutionconfig.WithTimeout(source.timeout),
 		standardexecutionconfig.WithMinValueWarning(warnMinValue),
-	)
+	}, params...)...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to start %s execution configuration: %w", name, err)
 	}

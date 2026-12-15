@@ -43,6 +43,8 @@ type parameters struct {
 	activeUntil                phase0.Epoch
 	warnMinValue               bool
 	timeout                    time.Duration
+	logServiceName             string
+	jobName                    string
 }
 
 // Parameter is the interface for service parameters.
@@ -98,12 +100,27 @@ func WithValidatingAccountsProvider(provider accountmanager.ValidatingAccountsPr
 	})
 }
 
-// WithName sets the name of this instance.  The name makes the instance's scheduler job name, log label and
-// metrics subsystem unique, so that several instances can run side by side.  It becomes part of a metric name,
-// so it should be lower case letters, digits and underscores.
+// WithName sets the name of this instance.  The name is in the instance's log lines and metrics subsystem, and in
+// its scheduler job name unless WithJobName sets one, so that several instances can run side by side.  It becomes
+// part of a metric name, so it should be lower case letters, digits and underscores.
 func WithName(name string) Parameter {
 	return parameterFunc(func(p *parameters) {
 		p.name = name
+	})
+}
+
+// WithLogService sets the service that the log lines of this instance name.  Without it they name executionconfig.
+func WithLogService(service string) Parameter {
+	return parameterFunc(func(p *parameters) {
+		p.logServiceName = service
+	})
+}
+
+// WithJobName sets the name of the scheduler job that fetches the configuration.  The job is also the class under
+// which the scheduler's metrics count it.  Without it the name is "Fetch <name> execution configuration".
+func WithJobName(name string) Parameter {
+	return parameterFunc(func(p *parameters) {
+		p.jobName = name
 	})
 }
 

@@ -12,7 +12,7 @@ dev:
   - start only the execution configuration for --proposer-config-check, rather than the block relay with its listener, the signer and the cache
   - name the key in fallback fee recipient errors
   - add vouch_builderconfig_execution_config_total and vouch_builderconfig_execution_config_duration_seconds metrics
-  - log relay execution configuration fetches as service executionconfig name relay, rather than service blockrelay, and name its scheduler job "Fetch relay execution configuration"
+  - log builderconfig execution configuration fetches as service executionconfig name builderconfig, with their own scheduler job "Fetch builderconfig execution configuration"; relay execution configuration fetches keep service blockrelay and the scheduler job "Fetch execution configuration"
   - fix the block relay auction returning on error with the execution configuration lock held, and validator registrations reading the execution configuration without it
   - fix Vouch refusing to start when a JSON configuration file sets blockrelay.fallback-gas-limit, builderconfig.fallback-gas-limit or builderconfig.fallback-min-bid to a million or more
 

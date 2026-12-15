@@ -98,6 +98,9 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 	executionConfigProvider, err := standardexecutionconfig.New(ctx,
 		standardexecutionconfig.WithLogLevel(parameters.logLevel),
 		standardexecutionconfig.WithName("relay"),
+		// The fetch keeps the log lines and the scheduler job that it had before it was a service of its own.
+		standardexecutionconfig.WithLogService("blockrelay"),
+		standardexecutionconfig.WithJobName("Fetch execution configuration"),
 		standardexecutionconfig.WithMonitor(parameters.monitor),
 		standardexecutionconfig.WithMajordomo(parameters.majordomo),
 		standardexecutionconfig.WithScheduler(parameters.scheduler),

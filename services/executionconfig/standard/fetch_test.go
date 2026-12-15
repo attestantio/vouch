@@ -46,7 +46,8 @@ func feeRecipientByte(t *testing.T, s *standard.Service) byte {
 	return proposerConfig.FeeRecipient[0]
 }
 
-// TestSchedulesOneJobPerInstance shows that instances of different names share a scheduler.
+// TestSchedulesOneJobPerInstance shows that instances of different names share a scheduler, each with a job of its
+// own that the scheduler's metrics count apart from the others.
 func TestSchedulesOneJobPerInstance(t *testing.T) {
 	recorder := &recordingScheduler{}
 	for _, name := range []string{"relay", "builderconfig"} {
@@ -59,8 +60,27 @@ func TestSchedulesOneJobPerInstance(t *testing.T) {
 
 	require.Equal(t, []string{"Fetch relay execution configuration", "Fetch builderconfig execution configuration"}, recorder.names())
 	for _, name := range recorder.names() {
-		require.Equal(t, "Fetch execution configuration", recorder.job(t, name).class)
+		require.Equal(t, name, recorder.job(t, name).class)
 	}
+}
+
+// TestJobName shows that a job name that is set is the name and the class of the job, and that an instance with one
+// can share a scheduler with an instance that has the name that its name gives it.
+func TestJobName(t *testing.T) {
+	recorder := &recordingScheduler{}
+	named := newGoodParams()
+	named.scheduler = recorder
+	_, err := standard.New(context.Background(), append(named.options(), standard.WithJobName("Fetch execution configuration"))...)
+	require.NoError(t, err)
+	unnamed := newGoodParams()
+	unnamed.name = "builderconfig"
+	unnamed.scheduler = recorder
+	_, err = standard.New(context.Background(), unnamed.options()...)
+	require.NoError(t, err)
+
+	require.Equal(t, []string{"Fetch execution configuration", "Fetch builderconfig execution configuration"}, recorder.names())
+	require.Equal(t, "Fetch execution configuration", recorder.job(t, "Fetch execution configuration").class)
+	require.Equal(t, "Fetch builderconfig execution configuration", recorder.job(t, "Fetch builderconfig execution configuration").class)
 }
 
 // TestSameNameCannotShareScheduler shows that two instances of one name collide on their job name, which

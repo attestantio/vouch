@@ -297,17 +297,20 @@ func (m *fetchRecorder) Fetch(ctx context.Context, key string) ([]byte, error) {
 	return []byte(m.config), nil
 }
 
-// jobRecorder is a scheduler that keeps the names of the periodic jobs that it is given, or returns err if it is set.
+// jobRecorder is a scheduler that keeps the classes and names of the periodic jobs that it is given, or returns err if
+// it is set.
 type jobRecorder struct {
 	scheduler.Service
-	err   error
-	names []string
+	err     error
+	classes []string
+	names   []string
 }
 
-func (s *jobRecorder) SchedulePeriodicJob(_ context.Context, _ string, name string, _ scheduler.RuntimeFunc, _ scheduler.JobFunc) error {
+func (s *jobRecorder) SchedulePeriodicJob(_ context.Context, class string, name string, _ scheduler.RuntimeFunc, _ scheduler.JobFunc) error {
 	if s.err != nil {
 		return s.err
 	}
+	s.classes = append(s.classes, class)
 	s.names = append(s.names, name)
 
 	return nil
@@ -354,6 +357,11 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 	tests := []struct {
 		name  string
 		start func(*testing.T, context.Context, *fetchRecorder, *jobRecorder, *executionConfigSource) (blockrelay.ExecutionConfigProvider, error)
+		// fetcher is the name of the fetcher, which its log lines carry.
+		fetcher string
+		// service is the service that the log lines of the fetcher name.
+		service string
+		// job is the name of the scheduler job, which is also its class.
 		job   string
 		warns bool
 		// timeout is the timeout of the source, which limits each request that the fetcher makes.
@@ -364,16 +372,21 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 			start: func(t *testing.T, ctx context.Context, majordomo *fetchRecorder, scheduler *jobRecorder, source *executionConfigSource) (blockrelay.ExecutionConfigProvider, error) {
 				return startBuilderConfig(ctx, majordomo, nullmetrics.New(), scheduler, newTestChainTime(t), mockaccountmanager.NewValidatingAccountsProvider(), source)
 			},
+			fetcher: "builderconfig",
+			service: "executionconfig",
 			job:     "Fetch builderconfig execution configuration",
 			warns:   true,
 			timeout: 7 * time.Second,
 		},
 		{
+			// The fetcher of the block relay is labelled as the block relay labels its own.
 			name: "RelayWithoutWarning",
 			start: func(t *testing.T, ctx context.Context, majordomo *fetchRecorder, scheduler *jobRecorder, source *executionConfigSource) (blockrelay.ExecutionConfigProvider, error) {
-				return startExecutionConfigFetcher(ctx, "relay", majordomo, nullmetrics.New(), scheduler, newTestChainTime(t), mockaccountmanager.NewValidatingAccountsProvider(), source, false)
+				return startRelayConfig(ctx, majordomo, nullmetrics.New(), scheduler, newTestChainTime(t), mockaccountmanager.NewValidatingAccountsProvider(), source)
 			},
-			job: "Fetch relay execution configuration",
+			fetcher: "relay",
+			service: "blockrelay",
+			job:     "Fetch execution configuration",
 		},
 	}
 
@@ -409,6 +422,8 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 				}
 			}
 			require.Equal(t, []string{test.job}, jobs.names)
+			require.Equal(t, []string{test.job}, jobs.classes)
+			require.True(t, capture.HasLog(map[string]any{"service": test.service, "impl": "standard", "name": test.fetcher, "message": "Obtained configuration"}), "log lines of the fetcher")
 			require.Equal(t, test.warns, capture.HasLog(map[string]any{"message": minValueWarning}))
 
 			// What the configuration does not say comes from the fallbacks.
@@ -495,6 +510,35 @@ func TestStartExecutionConfigFetchersWarning(t *testing.T) {
 
 	require.True(t, capture.HasLog(map[string]any{"message": minValueWarning, "name": "builderconfig"}), "builderconfig does not warn")
 	require.False(t, capture.HasLog(map[string]any{"message": minValueWarning, "name": "relay"}), "relay warns")
+}
+
+// TestStartExecutionConfigFetchersLabels shows that the fetchers for the check of a proposer configuration are labelled
+// as they are when Vouch runs: the block relay as it labels its own fetch, and the builder configuration as a service
+// of its own, each with a job that the scheduler counts apart from the other.
+func TestStartExecutionConfigFetchersLabels(t *testing.T) {
+	testutil.IsolateViper(t)
+	viper.Set("builderconfig.log-level", "trace")
+	viper.Set("relay.log-level", "trace")
+	capture := logger.NewLogCapture()
+
+	source := &executionConfigSource{
+		configURL: "https://config.example/proposers",
+		fallbacks: beaconblockproposer.Fallbacks{FeeRecipient: bellatrix.ExecutionAddress{0x04}, GasLimit: 1},
+	}
+	jobs := &jobRecorder{}
+	_, _, err := startExecutionConfigFetchers(context.Background(),
+		&fetchRecorder{config: `{"version":2}`},
+		nullmetrics.New(),
+		jobs,
+		newTestChainTime(t),
+		mockaccountmanager.NewValidatingAccountsProvider(),
+		&executionConfigSources{blockRelay: source, builderConfig: source})
+	require.NoError(t, err)
+
+	require.Equal(t, []string{"Fetch execution configuration", "Fetch builderconfig execution configuration"}, jobs.names)
+	require.Equal(t, jobs.names, jobs.classes)
+	require.True(t, capture.HasLog(map[string]any{"service": "blockrelay", "impl": "standard", "name": "relay", "message": "Obtained configuration"}), "log lines of the block relay")
+	require.True(t, capture.HasLog(map[string]any{"service": "executionconfig", "impl": "standard", "name": "builderconfig", "message": "Obtained configuration"}), "log lines of the builder configuration")
 }
 
 // TestStartExecutionConfigFetchersFailure shows that the fetchers for the check of a proposer configuration say which

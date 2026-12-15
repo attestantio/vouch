@@ -37,7 +37,7 @@ import (
 	standardmajordomo "github.com/wealdtech/go-majordomo/standard"
 )
 
-const fetchJobName = "Fetch relay execution configuration"
+const fetchJobName = "Fetch execution configuration"
 
 // TestAuctionBlockProposerConfigurationFailure shows that an auction fails with the reason if it cannot obtain the
 // proposer configuration.  That the failure leaves the configuration free for the refresh that follows is shown
