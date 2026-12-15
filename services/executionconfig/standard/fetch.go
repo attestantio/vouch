@@ -116,19 +116,19 @@ func (s *Service) obtain(ctx context.Context,
 		if s.clientCertURL != "" {
 			certPEMBlock, err := s.majordomo.Fetch(ctx, s.clientCertURL)
 			if err != nil {
-				return nil, errors.Wrap(err, "failed to obtain client certificate")
+				return nil, s.requestFailed(ctx, err, "failed to obtain client certificate")
 			}
 			ctx = context.WithValue(ctx, &httpconfidant.ClientCert{}, certPEMBlock)
 			keyPEMBlock, err := s.majordomo.Fetch(ctx, s.clientKeyURL)
 			if err != nil {
-				return nil, errors.Wrap(err, "failed to obtain client key")
+				return nil, s.requestFailed(ctx, err, "failed to obtain client key")
 			}
 			ctx = context.WithValue(ctx, &httpconfidant.ClientKey{}, keyPEMBlock)
 			var caPEMBlock []byte
 			if s.caCertURL != "" {
 				caPEMBlock, err = s.majordomo.Fetch(ctx, s.caCertURL)
 				if err != nil {
-					return nil, errors.Wrap(err, "failed to obtain client CA certificate")
+					return nil, s.requestFailed(ctx, err, "failed to obtain client CA certificate")
 				}
 				ctx = context.WithValue(ctx, &httpconfidant.CACert{}, caPEMBlock)
 			}
@@ -142,7 +142,7 @@ func (s *Service) obtain(ctx context.Context,
 		res, err = s.majordomo.Fetch(ctx, s.configURL)
 	}
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to obtain execution configuration")
+		return nil, s.requestFailed(ctx, err, "failed to obtain execution configuration")
 	}
 
 	s.log.Trace().Msg("Received response")
@@ -154,6 +154,17 @@ func (s *Service) obtain(ctx context.Context,
 	s.warnIfMinValueIgnored(executionConfig)
 
 	return executionConfig, nil
+}
+
+// requestFailed returns the error for a request of a fetch that failed with err.  If the request failed because the
+// fetch ran out of time the error says so, as the HTTP confidant of majordomo gives every request that it could not
+// complete, a timeout among them, the error for a key that is not known.
+func (s *Service) requestFailed(ctx context.Context, err error, message string) error {
+	if s.timeout > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return errors.Errorf("%s: timed out after %v", message, s.timeout)
+	}
+
+	return errors.Wrap(err, message)
 }
 
 // minValueChecker is implemented by execution configurations that can carry min_value without an ePBS min_bid.

@@ -24,6 +24,7 @@ import (
 	"github.com/attestantio/vouch/testing/logger"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
+	majordomo "github.com/wealdtech/go-majordomo"
 )
 
 const fetchTimeout = 5 * time.Second
@@ -52,9 +53,161 @@ func TestFirstFetchTimeout(t *testing.T) {
 		require.True(t, capture.HasLog(map[string]any{
 			"message": "Failed to obtain execution configuration",
 			"level":   "error",
-			"error":   "failed to obtain execution configuration: context deadline exceeded",
+			"error":   "failed to obtain execution configuration: timed out after 5s",
 		}), "%v", capture.Entries())
 	})
+}
+
+// TestTimeoutIsReportedAsATimeout shows that a request that fails because the fetch ran out of time is reported as
+// that, whichever request of the fetch it is.  The HTTP confidant of majordomo fails a request that it could not
+// complete, a timeout among them, with the error for a key that is not known, as the double does, so the error alone
+// does not say.  A request that fails before the timeout has its own error.
+func TestTimeoutIsReportedAsATimeout(t *testing.T) {
+	const (
+		httpURL = "https://config.example/execution"
+		certURL = "file:///client.crt"
+		keyURL  = "file:///client.key"
+		caURL   = "file:///ca.crt"
+	)
+	certificates := []standard.Parameter{
+		standard.WithClientCertURL(certURL),
+		standard.WithClientKeyURL(keyURL),
+		standard.WithCACertURL(caURL),
+	}
+
+	tests := []struct {
+		name    string
+		url     string
+		options []standard.Parameter
+		// hang is the location that does not answer, and fail the one that is not known.
+		hang string
+		fail string
+		err  string
+	}{
+		{
+			name: "StaticSource",
+			url:  configURL,
+			hang: configURL,
+			err:  "failed to obtain execution configuration: timed out after 5s",
+		},
+		{
+			name: "DynamicSource",
+			url:  httpURL,
+			hang: httpURL,
+			err:  "failed to obtain execution configuration: timed out after 5s",
+		},
+		{
+			name:    "ClientCertificate",
+			url:     httpURL,
+			options: certificates,
+			hang:    certURL,
+			err:     "failed to obtain client certificate: timed out after 5s",
+		},
+		{
+			name:    "ClientKey",
+			url:     httpURL,
+			options: certificates,
+			hang:    keyURL,
+			err:     "failed to obtain client key: timed out after 5s",
+		},
+		{
+			name:    "CACertificate",
+			url:     httpURL,
+			options: certificates,
+			hang:    caURL,
+			err:     "failed to obtain client CA certificate: timed out after 5s",
+		},
+		{
+			name: "NotKnownBeforeTheTimeout",
+			url:  configURL,
+			fail: configURL,
+			err:  "failed to obtain execution configuration: key not known",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				capture := logger.NewLogCapture()
+				majordomoSvc := newRecordingMajordomo()
+				if test.hang != "" {
+					majordomoSvc.hang(test.hang)
+				}
+				if test.fail != "" {
+					majordomoSvc.fail(test.fail, majordomo.ErrNotFound)
+				}
+				params := newGoodParams()
+				params.logLevel = zerolog.TraceLevel
+				params.majordomo = majordomoSvc
+				params.configURL = test.url
+				params.timeout = fetchTimeout
+
+				_, err := standard.New(context.Background(), append(params.options(), test.options...)...)
+				require.NoError(t, err)
+
+				require.True(t, capture.HasLog(map[string]any{
+					"message": "Failed to obtain execution configuration",
+					"level":   "error",
+					"error":   test.err,
+				}), "%v", capture.Entries())
+			})
+		})
+	}
+}
+
+// TestCallerEndingIsNotTheTimeout shows that a request that fails because the caller ended the fetch is not reported
+// as a timeout of the fetch: not when the caller cancels it before the timeout, and not when the caller has a deadline
+// and the fetch has no timeout of its own.
+func TestCallerEndingIsNotTheTimeout(t *testing.T) {
+	tests := []struct {
+		name    string
+		timeout time.Duration
+		// context returns the context of the caller, which ends a second into the fetch.
+		context func() (context.Context, context.CancelFunc)
+	}{
+		{
+			name:    "CancelledBeforeTheTimeout",
+			timeout: fetchTimeout,
+			context: func() (context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithCancel(context.Background())
+				time.AfterFunc(time.Second, cancel)
+
+				return ctx, cancel
+			},
+		},
+		{
+			name: "DeadlineWithoutTimeout",
+			context: func() (context.Context, context.CancelFunc) {
+				return context.WithTimeout(context.Background(), time.Second)
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				capture := logger.NewLogCapture()
+				majordomoSvc := newRecordingMajordomo()
+				majordomoSvc.hang(configURL)
+				params := newGoodParams()
+				params.logLevel = zerolog.TraceLevel
+				params.majordomo = majordomoSvc
+				params.configURL = configURL
+				params.timeout = test.timeout
+
+				ctx, cancel := test.context()
+				defer cancel()
+				_, err := standard.New(ctx, params.options()...)
+				require.NoError(t, err)
+
+				require.True(t, capture.HasLog(map[string]any{
+					"message": "Failed to obtain execution configuration",
+					"level":   "error",
+					"error":   "failed to obtain execution configuration: key not known",
+				}), "%v", capture.Entries())
+			})
+		})
+	}
 }
 
 // TestRefreshTimeout shows that a refresh that outlasts the timeout ends at it, and that the configuration fetched

@@ -26,6 +26,7 @@ import (
 	"github.com/attestantio/vouch/testutil"
 	"github.com/stretchr/testify/require"
 	e2wtypes "github.com/wealdtech/go-eth2-wallet-types/v2"
+	majordomo "github.com/wealdtech/go-majordomo"
 	httpconfidant "github.com/wealdtech/go-majordomo/confidants/http"
 )
 
@@ -155,7 +156,9 @@ type recordingMajordomo struct {
 	mutex     sync.Mutex
 	responses map[string][]byte
 	errs      map[string]error
-	// hanging are the keys whose requests wait for their context to end, as one to an unresponsive server does.
+	// hanging are the keys whose requests wait for their context to end, as one to an unresponsive server does, and
+	// then fail as the HTTP confidant does for a request that it could not complete: with majordomo.ErrNotFound, and
+	// not with the error of the context.
 	hanging map[string]bool
 	calls   []majordomoCall
 }
@@ -185,7 +188,7 @@ func (m *recordingMajordomo) fail(key string, err error) {
 	delete(m.hanging, key)
 }
 
-// hang makes requests for a key wait until their context ends, and then return its error.
+// hang makes requests for a key wait until their context ends, and then fail with majordomo.ErrNotFound.
 func (m *recordingMajordomo) hang(key string) {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
@@ -244,7 +247,7 @@ func (m *recordingMajordomo) Fetch(ctx context.Context, key string) ([]byte, err
 	if hanging {
 		<-ctx.Done()
 
-		return nil, ctx.Err()
+		return nil, majordomo.ErrNotFound
 	}
 	if failing {
 		return nil, err
