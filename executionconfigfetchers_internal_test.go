@@ -393,9 +393,10 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			testutil.IsolateViper(t)
-			// A fetcher takes the log level of the module that has its name.
+			// The fetcher of builderconfig takes the log level of the module that has its name, and that of the block relay
+			// the log level of blockrelay.
 			viper.Set("builderconfig.log-level", "trace")
-			viper.Set("relay.log-level", "trace")
+			viper.Set("blockrelay.log-level", "trace")
 			capture := logger.NewLogCapture()
 			majordomo := &fetchRecorder{config: config}
 			jobs := &jobRecorder{}
@@ -484,6 +485,45 @@ func TestStartExecutionConfigFetcherFailure(t *testing.T) {
 	}
 }
 
+// TestStartRelayConfigLogLevel shows that the fetcher that the check of a proposer configuration starts for the block
+// relay takes its log level from blockrelay.log-level, as the fetch of the running block relay does, and not from
+// relay.log-level, which only names the fetcher.
+func TestStartRelayConfigLogLevel(t *testing.T) {
+	tests := []struct {
+		name            string
+		blockRelayLevel string
+		relayLevel      string
+		// logged is true if the fetcher logs at trace level.
+		logged bool
+	}{
+		{name: "BlockRelayAtTrace", blockRelayLevel: "trace", relayLevel: "error", logged: true},
+		{name: "RelayAtTrace", blockRelayLevel: "error", relayLevel: "trace"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			testutil.IsolateViper(t)
+			viper.Set("blockrelay.log-level", test.blockRelayLevel)
+			viper.Set("relay.log-level", test.relayLevel)
+			capture := logger.NewLogCapture()
+
+			_, err := startRelayConfig(context.Background(),
+				&fetchRecorder{config: `{"version":2}`},
+				nullmetrics.New(),
+				&jobRecorder{},
+				newTestChainTime(t),
+				mockaccountmanager.NewValidatingAccountsProvider(),
+				&executionConfigSource{
+					configURL: "https://config.example/proposers",
+					fallbacks: beaconblockproposer.Fallbacks{FeeRecipient: bellatrix.ExecutionAddress{0x04}, GasLimit: 1},
+				})
+			require.NoError(t, err)
+
+			require.Equal(t, test.logged, capture.HasLog(map[string]any{"service": "blockrelay", "name": "relay", "message": "Obtained configuration"}))
+		})
+	}
+}
+
 // minValueWarning is the warning for a configuration that has a min_value, which Gloas ignores.
 const minValueWarning = "Execution configuration min_value is ignored for Gloas proposals; set epbs_builder_config.min_bid instead"
 
@@ -492,7 +532,7 @@ const minValueWarning = "Execution configuration min_value is ignored for Gloas 
 func TestStartExecutionConfigFetchersWarning(t *testing.T) {
 	testutil.IsolateViper(t)
 	viper.Set("builderconfig.log-level", "trace")
-	viper.Set("relay.log-level", "trace")
+	viper.Set("blockrelay.log-level", "trace")
 	capture := logger.NewLogCapture()
 
 	source := &executionConfigSource{
@@ -518,7 +558,7 @@ func TestStartExecutionConfigFetchersWarning(t *testing.T) {
 func TestStartExecutionConfigFetchersLabels(t *testing.T) {
 	testutil.IsolateViper(t)
 	viper.Set("builderconfig.log-level", "trace")
-	viper.Set("relay.log-level", "trace")
+	viper.Set("blockrelay.log-level", "trace")
 	capture := logger.NewLogCapture()
 
 	source := &executionConfigSource{

@@ -304,7 +304,7 @@ func startExecutionConfig(sources *executionConfigSources,
 }
 
 // startRelayConfig starts the fetcher of the execution configuration that applies before Gloas.  It has the log
-// lines and the scheduler job that the fetch of the block relay has when Vouch runs.
+// lines, the log level and the scheduler job that the fetch of the block relay has when Vouch runs.
 func startRelayConfig(ctx context.Context,
 	majordomo majordomo.Service,
 	monitor metrics.Service,
@@ -317,6 +317,7 @@ func startRelayConfig(ctx context.Context,
 	error,
 ) {
 	return startExecutionConfigFetcher(ctx, "relay", majordomo, monitor, scheduler, chainTime, accountManager, source, false,
+		standardexecutionconfig.WithLogLevel(util.LogLevel("blockrelay")),
 		standardexecutionconfig.WithLogService("blockrelay"),
 		standardexecutionconfig.WithJobName("Fetch execution configuration"),
 	)
@@ -338,8 +339,8 @@ func startBuilderConfig(ctx context.Context,
 }
 
 // startExecutionConfigFetcher starts a fetcher of the execution configuration of a source.  The name of the fetcher
-// is also the module of which it takes its log level.  A fetcher that warns of min_value is one for Gloas, which
-// ignores it.  Any further parameters go to the fetcher service.
+// is also the module of which it takes its log level, unless the further parameters, which go to the fetcher service,
+// set another.  A fetcher that warns of min_value is one for Gloas, which ignores it.
 func startExecutionConfigFetcher(ctx context.Context,
 	name string,
 	majordomo majordomo.Service,
