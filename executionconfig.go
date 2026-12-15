@@ -76,13 +76,13 @@ type executionConfigSources struct {
 
 // setExecutionConfigDefaults sets the defaults for the settings that fall back on nothing else.
 // The settings that fall back on blockrelay, such as builderconfig.config.url, have no default: viper counts
-// a default as a value, which would stop them from falling back.
+// a default as a value, which would stop them from falling back.  Nor has builderconfig.timeout, which is read as a
+// setting only if it is set.
 func setExecutionConfigDefaults() {
 	viper.SetDefault("blockrelay.fallback-gas-limit", uint64(60000000))
 	viper.SetDefault("builderconfig.fallback-min-bid", uint64(0))
 	viper.SetDefault("builderconfig.fallback-builder-boost-factor", beaconblockproposer.DefaultBuilderBoostFactor)
 	viper.SetDefault("builderconfig.fallback-gas-limit", uint64(200000000))
-	viper.SetDefault("builderconfig.timeout", 5*time.Second)
 }
 
 // readExecutionConfigSources reads and checks the settings of the sources that the schedule calls for.
@@ -153,9 +153,9 @@ func readBuilderConfigSource(feeRecipientNeeded bool) (*executionConfigSource, e
 	if err != nil {
 		return nil, err
 	}
-	timeout := util.Timeout("builderconfig")
-	if timeout <= 0 {
-		return nil, fmt.Errorf("builderconfig.timeout: invalid value %v; must be a positive duration", timeout)
+	timeout, err := builderConfigTimeout()
+	if err != nil {
+		return nil, err
 	}
 
 	var feeRecipient bellatrix.ExecutionAddress
@@ -179,6 +179,26 @@ func readBuilderConfigSource(feeRecipientNeeded bool) (*executionConfigSource, e
 		},
 		timeout: timeout,
 	}, nil
+}
+
+// builderConfigTimeout returns the longest that a fetch of the builder configuration can take.  Without the setting
+// there is no limit, as there is none for the fetch of the block relay, and the timeout that applies to everything is
+// not used.  A setting must be a positive duration with a unit, such as 5s: viper would read a number without a unit as
+// nanoseconds, and a duration that it cannot parse as 0, so the setting is parsed here and not by viper.
+func builderConfigTimeout() (time.Duration, error) {
+	const key = "builderconfig.timeout"
+
+	if !viper.IsSet(key) {
+		return 0, nil
+	}
+
+	value := viper.GetString(key)
+	timeout, err := time.ParseDuration(value)
+	if err != nil || timeout <= 0 {
+		return 0, fmt.Errorf("%s: invalid value %s; must be a positive duration with a unit, such as 5s", key, value)
+	}
+
+	return timeout, nil
 }
 
 // builderConfigKey returns the key that a builderconfig setting is read from.  A setting that builderconfig does not
