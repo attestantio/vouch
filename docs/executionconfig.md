@@ -93,6 +93,8 @@ When the chain schedules Gloas, Vouch fetches the `builderconfig` execution conf
 
 Vouch keeps sending proposal preparations after the fork, as some beacon nodes still take the fee recipient of a self-build Gloas proposal from them. A beacon node that has dropped the route answers `410 Gone`, which Vouch logs at debug level and does not count as a failure; the other nodes are still sent the preparations.
 
+`builderconfig` takes its fallback fee recipient, and the URL of the execution configuration that holds the fee recipients of individual validators, from `blockrelay` when they are not set, so a validator keeps the same fee recipient across the fork unless you configure a different one for it. If you do, a block that the validator proposes in the first Gloas slot with a payload that the local execution client builds may pay its execution fees to the `blockrelay` fee recipient, because the beacon node can prepare that payload before Vouch sends the `builderconfig` preparation halfway through the last slot before the fork. To avoid this, give the validator its different `builderconfig` fee recipient only after the first Gloas slot.
+
 A Vouch that is running when the fork passes keeps the block relay's listener open until it restarts. It accepts validator registrations from beacon nodes, and drops them.
 
 `builderconfig` and `blockrelay.builder-configs` have similar names but control different things:
