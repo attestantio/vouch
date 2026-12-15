@@ -176,6 +176,26 @@ func TestECProposerConfig(t *testing.T) {
 			},
 		},
 		{
+			// A gas limit of 0 is no gas limit, so it takes the fallback as an omitted one does.
+			name:                 "ZeroGasLimitTakesTheFallback",
+			fallbackFeeRecipient: executionAddress("0x0101010101010101010101010101010101010101"),
+			fallbackGasLimit:     12345,
+			input:                []byte(`{"default_config":{"fee_recipient":"0x000102030405060708090a0b0c0d0e0f10111213","gas_limit":"0","builder":{"enabled":true,"relays": ["https://relay1.com/"]}}}`),
+			pc: &beaconblockproposer.ProposerConfig{
+				EPBSBuilderConfig: defaultEPBSBuilderConfig(),
+				FeeRecipient:      executionAddress("0x000102030405060708090a0b0c0d0e0f10111213"),
+				GasLimit:          12345,
+				Relays: []*beaconblockproposer.RelayConfig{
+					{
+						Address:      "https://relay1.com/",
+						FeeRecipient: executionAddress("0x000102030405060708090a0b0c0d0e0f10111213"),
+						GasLimit:     12345,
+						MinValue:     decimal.Zero,
+					},
+				},
+			},
+		},
+		{
 			name:                 "OverrideGasLimit",
 			fallbackFeeRecipient: executionAddress("0x0101010101010101010101010101010101010101"),
 			fallbackGasLimit:     12345,
