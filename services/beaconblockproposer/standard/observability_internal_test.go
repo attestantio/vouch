@@ -23,7 +23,7 @@ import (
 
 func TestMonitorGloasProposalSelectionBoundsLabels(t *testing.T) {
 	previous := gloasProposalSelections
-	gloasProposalSelections = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "test_gloas_selections_total"}, []string{"strategy", "requested_preference", "source"})
+	gloasProposalSelections = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "test_gloas_selections_total"}, []string{"strategy", "requested_preference", "builder_type"})
 	t.Cleanup(func() {
 		gloasProposalSelections = previous
 	})
