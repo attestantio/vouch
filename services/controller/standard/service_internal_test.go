@@ -136,7 +136,14 @@ func (p *gloasSpecProvider) Spec(ctx context.Context, opts *api.SpecOpts) (*api.
 
 func newProposerPreferencesController(t *testing.T, eventsProvider *recordingEventsProvider, params ...Parameter) {
 	t.Helper()
-	ctx := context.Background()
+	require.NoError(t, tryNewProposerPreferencesController(t, eventsProvider, params...))
+}
+
+// tryNewProposerPreferencesController is newProposerPreferencesController for a test that expects the controller to
+// fail to start.  The controller runs until the test ends, as it stops with the context of the test.
+func tryNewProposerPreferencesController(t *testing.T, eventsProvider *recordingEventsProvider, params ...Parameter) error {
+	t.Helper()
+	ctx := t.Context()
 	specProvider := &seedLookaheadSpecProvider{SpecProvider: mock.NewSpecProvider()}
 	chainTime, err := standardchaintime.New(ctx,
 		standardchaintime.WithLogLevel(zerolog.Disabled),
@@ -168,7 +175,8 @@ func newProposerPreferencesController(t *testing.T, eventsProvider *recordingEve
 		WithSignedBeaconBlockProvider(mock.NewSignedBeaconBlockProvider()),
 		WithMultiInstance(multiInstance),
 	}, params...)...)
-	require.NoError(t, err)
+
+	return err
 }
 
 type seedLookaheadSpecProvider struct {

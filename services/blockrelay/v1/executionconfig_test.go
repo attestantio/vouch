@@ -176,6 +176,26 @@ func TestECProposerConfig(t *testing.T) {
 			},
 		},
 		{
+			// A gas limit of 0 is no gas limit, so it takes the fallback as an omitted one does.
+			name:                 "ZeroGasLimitTakesTheFallback",
+			fallbackFeeRecipient: executionAddress("0x0101010101010101010101010101010101010101"),
+			fallbackGasLimit:     12345,
+			input:                []byte(`{"default_config":{"fee_recipient":"0x000102030405060708090a0b0c0d0e0f10111213","gas_limit":"0","builder":{"enabled":true,"relays": ["https://relay1.com/"]}}}`),
+			pc: &beaconblockproposer.ProposerConfig{
+				EPBSBuilderConfig: defaultEPBSBuilderConfig(),
+				FeeRecipient:      executionAddress("0x000102030405060708090a0b0c0d0e0f10111213"),
+				GasLimit:          12345,
+				Relays: []*beaconblockproposer.RelayConfig{
+					{
+						Address:      "https://relay1.com/",
+						FeeRecipient: executionAddress("0x000102030405060708090a0b0c0d0e0f10111213"),
+						GasLimit:     12345,
+						MinValue:     decimal.Zero,
+					},
+				},
+			},
+		},
+		{
 			name:                 "OverrideGasLimit",
 			fallbackFeeRecipient: executionAddress("0x0101010101010101010101010101010101010101"),
 			fallbackGasLimit:     12345,
@@ -235,7 +255,12 @@ func TestECProposerConfig(t *testing.T) {
 			err := json.Unmarshal(test.input, &ec)
 			require.NoError(t, err)
 
-			pc, err := ec.ProposerConfig(ctx, nil, test.pubkey, test.fallbackFeeRecipient, test.fallbackGasLimit, 0, 100)
+			pc, err := ec.ProposerConfig(ctx, nil, test.pubkey, beaconblockproposer.Fallbacks{
+				FeeRecipient:       test.fallbackFeeRecipient,
+				GasLimit:           test.fallbackGasLimit,
+				MinBid:             0,
+				BuilderBoostFactor: 100,
+			})
 			if test.err != "" {
 				require.EqualError(t, err, test.err)
 			} else {
@@ -249,7 +274,12 @@ func TestECProposerConfig(t *testing.T) {
 func TestECProposerConfigEPBSFallbacks(t *testing.T) {
 	ec := &v1.ExecutionConfig{}
 
-	pc, err := ec.ProposerConfig(context.Background(), nil, phase0.BLSPubKey{}, bellatrix.ExecutionAddress{0x01}, 30_000_000, 5, 0)
+	pc, err := ec.ProposerConfig(context.Background(), nil, phase0.BLSPubKey{}, beaconblockproposer.Fallbacks{
+		FeeRecipient:       bellatrix.ExecutionAddress{0x01},
+		GasLimit:           30_000_000,
+		MinBid:             5,
+		BuilderBoostFactor: 0,
+	})
 	require.NoError(t, err)
 	require.Equal(t, &beaconblockproposer.EPBSBuilderConfig{
 		MinBid:             5,

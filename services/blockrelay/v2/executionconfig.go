@@ -134,10 +134,7 @@ func (e *ExecutionConfig) UnmarshalJSON(input []byte) error {
 func (e *ExecutionConfig) ProposerConfig(ctx context.Context,
 	account e2wtypes.Account,
 	pubkey phase0.BLSPubKey,
-	fallbackFeeRecipient bellatrix.ExecutionAddress,
-	fallbackGasLimit uint64,
-	fallbackMinBid phase0.Gwei,
-	fallbackBuilderBoostFactor uint64,
+	fallbacks beaconblockproposer.Fallbacks,
 ) (
 	*beaconblockproposer.ProposerConfig,
 	error,
@@ -145,26 +142,26 @@ func (e *ExecutionConfig) ProposerConfig(ctx context.Context,
 	// Set base configuration without relays.
 	config := &beaconblockproposer.ProposerConfig{
 		EPBSBuilderConfig: &beaconblockproposer.EPBSBuilderConfig{
-			MinBid:             fallbackMinBid,
-			BuilderBoostFactor: fallbackBuilderBoostFactor,
+			MinBid:             fallbacks.MinBid,
+			BuilderBoostFactor: fallbacks.BuilderBoostFactor,
 			Builders:           make([]*beaconblockproposer.EPBSBuilder, 0),
 		},
 		Relays: make([]*beaconblockproposer.RelayConfig, 0),
 	}
 	if e.FeeRecipient == nil {
-		config.FeeRecipient = fallbackFeeRecipient
+		config.FeeRecipient = fallbacks.FeeRecipient
 	} else {
 		config.FeeRecipient = *e.FeeRecipient
 	}
 	if e.GasLimit == nil {
-		config.GasLimit = fallbackGasLimit
+		config.GasLimit = fallbacks.GasLimit
 	} else {
 		config.GasLimit = *e.GasLimit
 	}
 
-	e.setInitialRelayOptions(ctx, config, fallbackGasLimit)
+	e.setInitialRelayOptions(ctx, config, fallbacks)
 
-	proposerConfig, err := e.setProposerSpecificOptions(ctx, config, account, pubkey, fallbackFeeRecipient, fallbackGasLimit)
+	proposerConfig, err := e.setProposerSpecificOptions(ctx, config, account, pubkey, fallbacks)
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +227,7 @@ func resolvedEPBSBuilders(builders []*EPBSBuilder, minBid phase0.Gwei, builderBo
 
 func (e *ExecutionConfig) setInitialRelayOptions(_ context.Context,
 	config *beaconblockproposer.ProposerConfig,
-	fallbackGasLimit uint64,
+	fallbacks beaconblockproposer.Fallbacks,
 ) {
 	for address, baseRelayConfig := range e.Relays {
 		configRelay := &beaconblockproposer.RelayConfig{
@@ -247,7 +244,7 @@ func (e *ExecutionConfig) setInitialRelayOptions(_ context.Context,
 			configRelay.MinValue = *e.MinValue
 		}
 		if e.GasLimit == nil {
-			setRelayConfig(configRelay, baseRelayConfig, config.FeeRecipient, fallbackGasLimit)
+			setRelayConfig(configRelay, baseRelayConfig, config.FeeRecipient, fallbacks.GasLimit)
 		} else {
 			setRelayConfig(configRelay, baseRelayConfig, config.FeeRecipient, *e.GasLimit)
 		}
@@ -259,8 +256,7 @@ func (e *ExecutionConfig) setProposerSpecificOptions(ctx context.Context,
 	config *beaconblockproposer.ProposerConfig,
 	account e2wtypes.Account,
 	pubkey phase0.BLSPubKey,
-	fallbackFeeRecipient bellatrix.ExecutionAddress,
-	fallbackGasLimit uint64,
+	fallbacks beaconblockproposer.Fallbacks,
 ) (
 	*ProposerConfig,
 	error,
@@ -285,7 +281,7 @@ func (e *ExecutionConfig) setProposerSpecificOptions(ctx context.Context,
 			continue
 		}
 
-		e.setProposerConfigOptions(ctx, config, proposerConfig, fallbackFeeRecipient, fallbackGasLimit)
+		e.setProposerConfigOptions(ctx, config, proposerConfig, fallbacks)
 
 		// Once we have a match we are done.
 		return proposerConfig, nil
@@ -309,8 +305,7 @@ func setAccountName(account e2wtypes.Account) string {
 func (e *ExecutionConfig) setProposerConfigOptions(_ context.Context,
 	config *beaconblockproposer.ProposerConfig,
 	proposerConfig *ProposerConfig,
-	fallbackFeeRecipient bellatrix.ExecutionAddress,
-	fallbackGasLimit uint64,
+	fallbacks beaconblockproposer.Fallbacks,
 ) {
 	// Update from proposer-specific configuration.
 	if proposerConfig.FeeRecipient != nil {
@@ -362,7 +357,7 @@ func (e *ExecutionConfig) setProposerConfigOptions(_ context.Context,
 	// Add new relays.
 	for address, proposerRelayConfig := range proposerConfig.Relays {
 		if _, alreadyUpdated := updated[address]; !alreadyUpdated {
-			relays = append(relays, e.generateRelayConfig(address, proposerConfig, proposerRelayConfig, fallbackFeeRecipient, fallbackGasLimit))
+			relays = append(relays, e.generateRelayConfig(address, proposerConfig, proposerRelayConfig, fallbacks))
 		}
 	}
 	config.Relays = relays
@@ -374,17 +369,16 @@ func (e *ExecutionConfig) generateRelayConfig(
 	address string,
 	proposerConfig *ProposerConfig,
 	proposerRelayConfig *ProposerRelayConfig,
-	fallbackFeeRecipient bellatrix.ExecutionAddress,
-	fallbackGasLimit uint64,
+	fallbacks beaconblockproposer.Fallbacks,
 ) *beaconblockproposer.RelayConfig {
 	relayConfig := &beaconblockproposer.RelayConfig{
 		Address:   address,
 		PublicKey: proposerRelayConfig.PublicKey,
 	}
 
-	relayConfig.FeeRecipient = firstSet(fallbackFeeRecipient, proposerRelayConfig.FeeRecipient, proposerConfig.FeeRecipient, e.FeeRecipient)
+	relayConfig.FeeRecipient = firstSet(fallbacks.FeeRecipient, proposerRelayConfig.FeeRecipient, proposerConfig.FeeRecipient, e.FeeRecipient)
 	relayConfig.Grace = firstSet(0, proposerRelayConfig.Grace, proposerConfig.Grace, e.Grace)
-	relayConfig.GasLimit = firstSet(fallbackGasLimit, proposerRelayConfig.GasLimit, proposerConfig.GasLimit, e.GasLimit)
+	relayConfig.GasLimit = firstSet(fallbacks.GasLimit, proposerRelayConfig.GasLimit, proposerConfig.GasLimit, e.GasLimit)
 	relayConfig.MinValue = firstSet(decimal.Zero, proposerRelayConfig.MinValue, proposerConfig.MinValue, e.MinValue)
 
 	return relayConfig

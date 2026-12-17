@@ -1,6 +1,8 @@
 # Execution layer configuration
 The execution layer configuration contains two pieces.  The first, which is mandatory, provides the fee recipient to the execution layer.  The second, which is optional, provides access to MEV (maximum extractable value) relays.
 
+N.B. The `blockrelay` configuration in this document applies until the Gloas fork.  From Gloas the execution configuration is supplied under the `builderconfig` key, whose fee recipient and config keys default to those of `blockrelay`; see [Execution configuration](./executionconfig.md#from-gloas-the-builderconfig-key).
+
 ## Basic configuration
 
 Configuration is provided under the `blockrelay` key.  The minimal configuration is as follows:

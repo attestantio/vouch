@@ -1,4 +1,4 @@
-// Copyright © 2020 - 2024 Attestant Limited.
+// Copyright © 2020 - 2026 Attestant Limited.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -25,6 +25,9 @@ import (
 	scratch "github.com/wealdtech/go-eth2-wallet-store-scratch"
 	e2wtypes "github.com/wealdtech/go-eth2-wallet-types/v2"
 )
+
+// TestAccountKey is a private key for the accounts of a unit test that needs no key of its own.  No validator has it.
+const TestAccountKey = "0x0000000000000000000000000000000000000000000000000000000000000001"
 
 // CreateTestWalletAndAccounts creates a map of validator indices to accounts for unit tests.
 func CreateTestWalletAndAccounts(validatorIndices []phase0.ValidatorIndex, hex string) (map[phase0.ValidatorIndex]e2wtypes.Account, error) {

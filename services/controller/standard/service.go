@@ -345,6 +345,9 @@ func (s *Service) startTickers(ctx context.Context,
 		if err := s.startProposalsPreparer(ctx); err != nil {
 			return errors.Wrap(err, "failed to start proposals preparer")
 		}
+		if err := s.scheduleGloasForkPreparation(ctx); err != nil {
+			return err
+		}
 	}
 
 	return nil

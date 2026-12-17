@@ -1,4 +1,4 @@
-// Copyright © 2022 - 2024 Attestant Limited.
+// Copyright © 2022 - 2026 Attestant Limited.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -63,12 +63,10 @@ func (s *Service) auctionBlock(ctx context.Context,
 	ctx, span := otel.Tracer("attestantio.vouch.services.blockrelay.standard").Start(ctx, "auctionBlock")
 	defer span.End()
 
-	s.executionConfigMu.RLock()
 	proposerConfig, err := s.ProposerConfig(ctx, account, pubkey)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to obtain proposer configuration")
 	}
-	s.executionConfigMu.RUnlock()
 
 	if len(proposerConfig.Relays) == 0 {
 		s.log.Trace().Msg("No relays in proposer configuration")
