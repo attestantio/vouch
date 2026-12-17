@@ -115,7 +115,7 @@ There is also a companion metric `vouch_client_operation_requests_total`, which 
 
   - `strategy` is the beacon block proposal strategy that selected the proposal: "best", "first", "simple" or "unknown"
   - `requested_preference` is the auction preference Vouch requested, derived from the builder boost factor: "self_build_preferred" below 100, "value_maximizing" at 100 and "builder_preferred" above 100
-  - `source` is where the selected proposal's execution payload came from: "self_build", "p2p_builder", "builder_api" or "unknown"
+  - `builder_type` is where the selected proposal's execution payload came from: "self_build", "p2p_builder", "builder_api" or "unknown"
 
 `vouch_beaconblockproposal_process_builder_url_echoes_total` counts, for each Gloas proposal Vouch selected whose payload a builder won and that is not a P2P win, how the `Eth-Builder-Url` the beacon node returned is echoed to the beacon nodes Vouch publishes through.  It is counted at selection, before the block is signed and published.  It has one label, `result`:
 

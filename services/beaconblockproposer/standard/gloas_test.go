@@ -1603,7 +1603,7 @@ func gloasSelectionCount(t *testing.T, strategy string, requestedPreference stri
 			for _, label := range metric.GetLabel() {
 				labels[label.GetName()] = label.GetValue()
 			}
-			if labels["strategy"] == strategy && labels["requested_preference"] == requestedPreference && labels["source"] == source {
+			if labels["strategy"] == strategy && labels["requested_preference"] == requestedPreference && labels["builder_type"] == source {
 				return metric.GetCounter().GetValue()
 			}
 		}

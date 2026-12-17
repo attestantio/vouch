@@ -123,7 +123,7 @@ func registerPrometheusMetrics(_ context.Context) error {
 		Subsystem: "beaconblockproposal_process",
 		Name:      "gloas_selections_total",
 		Help:      "The number of selected Gloas proposals by bounded policy and source classes.",
-	}, []string{"strategy", "requested_preference", "source"})
+	}, []string{"strategy", "requested_preference", "builder_type"})
 	if err := prometheus.Register(gloasProposalSelections); err != nil {
 		return err
 	}
