@@ -168,7 +168,7 @@ func (s *Service) schedulePayloadAttestation(ctx context.Context,
 			defer cancel()
 			attestation.mutex.Lock()
 			if !attestation.attemptFinished {
-				// The payload attester logs and counts a failure.
+				// The payload attester logs and counts a failure or no_data.
 				_, _ = s.payloadAttester.Attest(ctx, duty, true)
 				attestation.attemptFinished = true
 			}
