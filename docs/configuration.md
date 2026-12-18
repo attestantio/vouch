@@ -492,6 +492,7 @@ Modules levels are used for each module, overriding the global log level. The av
 - **controller** control of which jobs occur when
 - **graffiti** provision of graffiti for proposed blocks
 - **majordomo** accesss to secrets
+- **payloadattester** making payload attestations for payload timeliness committee duties
 - **scheduler** starting internal jobs such as proposing a block at the appropriate time
 - **signer** carries out signing activities
 - **strategies.attestationdata** decisions on how to obtain information from multiple beacon nodes

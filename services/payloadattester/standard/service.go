@@ -181,9 +181,10 @@ func (s *Service) attest(ctx context.Context, duty *payloadattester.Duty, lastAt
 }
 
 // dataUnavailable reports a failure before signing.  An earlier attempt only logs it at debug level,
-// because the caller retries it.  The last attempt counts it: as no_data with a warning when the provider
-// surfaced the no-data error, and as failed with an error otherwise.  It returns a noDataError in the
-// no_data case, so Attest need not decide again.
+// because the caller retries it.  The last attempt counts it as no_data when the provider surfaced the
+// no-data error, and as failed with an error log otherwise.  The no-data error is usually a missed slot,
+// which is routine, and the metric carries the signal, so its log line is at debug level.  It returns a
+// noDataError in the no_data case, so Attest need not decide again.
 func (s *Service) dataUnavailable(duty *payloadattester.Duty, count int, lastAttempt bool, cause error) error {
 	err := fmt.Errorf("%w: %w", payloadattester.ErrPayloadAttestationDataUnavailable, cause)
 	switch {
@@ -191,7 +192,7 @@ func (s *Service) dataUnavailable(duty *payloadattester.Duty, count int, lastAtt
 		s.log.Debug().Err(cause).Uint64("slot", uint64(duty.Slot())).Msg("Payload attestation data not usable yet; will retry")
 	case errors.Is(cause, eth2client.ErrNoPayloadAttestationData):
 		monitorPayloadAttestationProcess("no_data", count)
-		s.log.Warn().Err(cause).Uint64("slot", uint64(duty.Slot())).Msg("No usable payload attestation data obtained; not attesting")
+		s.log.Debug().Err(cause).Uint64("slot", uint64(duty.Slot())).Msg("No usable payload attestation data obtained; not attesting")
 
 		return noDataError{err}
 	default:

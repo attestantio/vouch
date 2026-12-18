@@ -599,7 +599,7 @@ func (s *recordingSubmitter) SubmitPayloadAttestationMessages(_ context.Context,
 
 const (
 	unavailablePrefix = "failed to obtain payload attestation data: "
-	noDataWarning     = "No usable payload attestation data obtained; not attesting"
+	noDataDebug       = "No usable payload attestation data obtained; not attesting"
 	failedError       = "Failed to produce payload attestation data"
 	retryDebug        = "Payload attestation data not usable yet; will retry"
 )
@@ -861,7 +861,7 @@ func TestAttestReportsNoDataOnLastAttempt(t *testing.T) {
 			cause:    "payload attestation data count of 1 lower than threshold 2: no payload attestation data available",
 		},
 		{
-			// The attester reports what the provider surfaced, and the warning keeps all of its text.
+			// The attester reports what the provider surfaced, and the log line keeps all of its text.
 			name: "NoDataWithProviderTimeout",
 			scenario: attestScenario{validators: 1, results: []dataResult{
 				failure(fmt.Errorf("%w; %w", eth2client.ErrNoPayloadAttestationData, context.DeadlineExceeded)),
@@ -888,8 +888,8 @@ func TestAttestReportsNoDataOnLastAttempt(t *testing.T) {
 			require.Equal(t, test.requests, observation.requests)
 			require.Equal(t, test.elapsed, observation.elapsed)
 			require.Equal(t, map[string]float64{"no_data": float64(test.scenario.validators)}, observation.outcomes)
-			require.Equal(t, map[string][]string{"warn": {noDataWarning}}, logMessages(observation.logs))
-			require.True(t, observation.logs.HasLog(map[string]any{"level": "warn", "message": noDataWarning, "slot": uint64(12), "error": test.cause}))
+			require.Equal(t, map[string][]string{"debug": {noDataDebug}}, logMessages(observation.logs))
+			require.True(t, observation.logs.HasLog(map[string]any{"level": "debug", "message": noDataDebug, "slot": uint64(12), "error": test.cause}))
 			requireTraces(t, observation, codes.Unset)
 			require.Empty(t, observation.signer.accounts)
 			require.Empty(t, observation.submitter.messages)
@@ -915,9 +915,9 @@ func TestAttestCountsNoDataOnceAcrossAttempts(t *testing.T) {
 	observation := observeAttest(t, attestScenario{validators: 2, results: []dataResult{noData()}}, false, true)
 
 	require.Equal(t, map[string]float64{"no_data": 2}, observation.outcomes)
-	require.Equal(t, map[string][]string{"debug": {retryDebug}, "warn": {noDataWarning}}, logMessages(observation.logs))
+	require.Equal(t, map[string][]string{"debug": {retryDebug, noDataDebug}}, logMessages(observation.logs))
 	require.True(t, observation.logs.HasLog(map[string]any{"level": "debug", "message": retryDebug, "slot": uint64(12), "error": "no payload attestation data available"}))
-	require.True(t, observation.logs.HasLog(map[string]any{"level": "warn", "message": noDataWarning, "slot": uint64(12), "error": "no payload attestation data available"}))
+	require.True(t, observation.logs.HasLog(map[string]any{"level": "debug", "message": noDataDebug, "slot": uint64(12), "error": "no payload attestation data available"}))
 	requireTraces(t, observation, codes.Error, codes.Unset)
 }
 
@@ -926,7 +926,8 @@ func TestAttestCountsNoDataForValidatorsWithAccountsOnly(t *testing.T) {
 
 	require.ErrorIs(t, observation.err, eth2client.ErrNoPayloadAttestationData)
 	require.Equal(t, map[string]float64{"no_data": 1}, observation.outcomes)
-	require.Equal(t, map[string][]string{"warn": {noDataWarning}}, logMessages(observation.logs))
+	require.Equal(t, map[string][]string{"debug": {noDataDebug}}, logMessages(observation.logs))
+	require.True(t, observation.logs.HasLog(map[string]any{"level": "debug", "message": noDataDebug, "slot": uint64(12), "error": "no payload attestation data available"}))
 }
 
 func TestAttestSucceedsWhenDataArrivesDuringRetries(t *testing.T) {
@@ -1172,8 +1173,8 @@ func requireReported(t *testing.T, observation attestObservation, reported strin
 		require.ErrorIs(t, observation.err, payloadattester.ErrPayloadAttestationDataUnavailable)
 		require.ErrorIs(t, observation.err, eth2client.ErrNoPayloadAttestationData)
 		require.Equal(t, map[string]float64{"no_data": 1}, observation.outcomes)
-		require.Equal(t, map[string][]string{"warn": {noDataWarning}}, logMessages(observation.logs))
-		requireDataLog(t, observation, "warn", noDataWarning)
+		require.Equal(t, map[string][]string{"debug": {noDataDebug}}, logMessages(observation.logs))
+		requireDataLog(t, observation, "debug", noDataDebug)
 	case reportedFailed:
 		require.ErrorIs(t, observation.err, payloadattester.ErrPayloadAttestationDataUnavailable)
 		require.NotErrorIs(t, observation.err, eth2client.ErrNoPayloadAttestationData)
