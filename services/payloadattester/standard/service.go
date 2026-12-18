@@ -89,14 +89,18 @@ func (s *Service) Prepare(_ context.Context, duty *payloadattester.Duty) error {
 }
 
 // Attest creates and submits payload attestation messages.  If the last attempt cannot obtain data and
-// the error it ends with is the no-data error, it reports no_data rather than failed.
+// the error it ends with is the no-data error, it reports no_data rather than failed, and its span has the
+// attribute outcome set to no_data instead of an Error status.
 func (s *Service) Attest(ctx context.Context, duty *payloadattester.Duty, lastAttempt bool) ([]*spec.VersionedPayloadAttestationMessage, error) {
 	ctx, span := otel.Tracer(tracerName).Start(ctx, "Attest", trace.WithAttributes(attribute.Bool("last_attempt", lastAttempt)))
 	defer span.End()
 
 	messages, err := s.attest(ctx, duty, lastAttempt)
 	var noData noDataError
-	if err != nil && !errors.As(err, &noData) {
+	switch {
+	case errors.As(err, &noData):
+		span.SetAttributes(attribute.String("outcome", "no_data"))
+	case err != nil:
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "failed to attest to payload timeliness")
 	}

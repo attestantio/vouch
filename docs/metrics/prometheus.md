@@ -142,7 +142,7 @@ Only requested URLs that pass the "invalid" checks are matched, exactly or after
   - "signed" the payload attestation was signed
   - "submitted" the payload attestation was submitted
   - "failed" the last attempt could not obtain valid payload attestation data and did not end with the no-data error, or Vouch could not sign or submit the attestation; an error is logged
-  - "no_data" the last attempt to obtain payload attestation data ended with the no-data error, which is a beacon node's HTTP 204 answer, possibly wrapped by a strategy, so Vouch did not attest; the message "No usable payload attestation data obtained; not attesting" is logged at debug level by the `payloadattester` module, and the `Attest` trace span has no Error status
+  - "no_data" the last attempt to obtain payload attestation data ended with the no-data error, which is a beacon node's HTTP 204 answer, possibly wrapped by a strategy, so Vouch did not attest; the message "No usable payload attestation data obtained; not attesting" is logged at debug level, so set `payloadattester.log-level` to `debug` to see it, and the `Attest` trace span has the attribute `outcome` set to "no_data" and no Error status
 
 The other outcomes count only validators Vouch holds an account for, and a validator is counted at each stage its attestation reaches, so "produced", "signed" and "submitted" overlap.  "no_data" means no usable data was obtained, not that the slot is empty or the network healthy.  It can hide failures of other beacon nodes, whichever payload attestation data strategy is used, so confirm block production separately.
 

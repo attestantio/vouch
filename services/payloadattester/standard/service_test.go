@@ -835,6 +835,29 @@ func requireTraces(t *testing.T, observation attestObservation, attestStatuses .
 	require.Equal(t, observation.failedRequests, failed)
 }
 
+// noOutcome stands for an Attest span that has no "outcome" attribute, which differs from one that has it empty.
+const noOutcome = "(none)"
+
+// requireOutcomeAttributes checks the "outcome" attribute of each Attest span, in call order.
+func requireOutcomeAttributes(t *testing.T, observation attestObservation, outcomes ...string) {
+	t.Helper()
+
+	var attributes []string
+	for _, span := range observation.spans {
+		if span.Name() != "Attest" {
+			continue
+		}
+		outcome := noOutcome
+		for _, attr := range span.Attributes() {
+			if attr.Key == "outcome" {
+				outcome = attr.Value.AsString()
+			}
+		}
+		attributes = append(attributes, outcome)
+	}
+	require.Equal(t, outcomes, attributes)
+}
+
 func TestAttestReportsNoDataOnLastAttempt(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -891,6 +914,7 @@ func TestAttestReportsNoDataOnLastAttempt(t *testing.T) {
 			require.Equal(t, map[string][]string{"debug": {noDataDebug}}, logMessages(observation.logs))
 			require.True(t, observation.logs.HasLog(map[string]any{"level": "debug", "message": noDataDebug, "slot": uint64(12), "error": test.cause}))
 			requireTraces(t, observation, codes.Unset)
+			requireOutcomeAttributes(t, observation, "no_data")
 			require.Empty(t, observation.signer.accounts)
 			require.Empty(t, observation.submitter.messages)
 		})
@@ -909,6 +933,7 @@ func TestAttestDoesNotReportNoDataBeforeLastAttempt(t *testing.T) {
 	require.Equal(t, map[string][]string{"debug": {retryDebug}}, logMessages(observation.logs))
 	require.True(t, observation.logs.HasLog(map[string]any{"level": "debug", "message": retryDebug, "slot": uint64(12), "error": "no payload attestation data available"}))
 	requireTraces(t, observation, codes.Error)
+	requireOutcomeAttributes(t, observation, noOutcome)
 }
 
 func TestAttestCountsNoDataOnceAcrossAttempts(t *testing.T) {
@@ -919,6 +944,7 @@ func TestAttestCountsNoDataOnceAcrossAttempts(t *testing.T) {
 	require.True(t, observation.logs.HasLog(map[string]any{"level": "debug", "message": retryDebug, "slot": uint64(12), "error": "no payload attestation data available"}))
 	require.True(t, observation.logs.HasLog(map[string]any{"level": "debug", "message": noDataDebug, "slot": uint64(12), "error": "no payload attestation data available"}))
 	requireTraces(t, observation, codes.Error, codes.Unset)
+	requireOutcomeAttributes(t, observation, noOutcome, "no_data")
 }
 
 func TestAttestCountsNoDataForValidatorsWithAccountsOnly(t *testing.T) {
@@ -939,6 +965,7 @@ func TestAttestSucceedsWhenDataArrivesDuringRetries(t *testing.T) {
 	require.Equal(t, map[string]float64{"produced": 2, "signed": 2, "submitted": 2}, observation.outcomes)
 	require.Empty(t, logMessages(observation.logs))
 	requireTraces(t, observation, codes.Unset)
+	requireOutcomeAttributes(t, observation, noOutcome)
 	require.Len(t, observation.signer.accounts, 2)
 	require.Len(t, observation.submitter.messages, 2)
 }
@@ -1030,6 +1057,7 @@ func TestAttestKeepsOtherPayloadAttestationDataFailuresAsFailed(t *testing.T) {
 			require.Equal(t, map[string][]string{"error": {failedError}}, logMessages(observation.logs))
 			require.True(t, observation.logs.HasLog(map[string]any{"level": "error", "message": failedError, "slot": uint64(12), "error": test.cause}))
 			requireTraces(t, observation, codes.Error)
+			requireOutcomeAttributes(t, observation, noOutcome)
 			require.Empty(t, observation.signer.accounts)
 			require.Empty(t, observation.submitter.messages)
 		})
@@ -1096,6 +1124,7 @@ func TestAttestKeepsSigningAndSubmissionFailuresAsFailedWhateverTheirCause(t *te
 			require.Equal(t, map[string][]string{"error": {test.message}}, logMessages(observation.logs))
 			require.True(t, observation.logs.HasLog(map[string]any{"level": "error", "message": test.message, "slot": uint64(12), "error": test.cause.Error()}))
 			requireTraces(t, observation, codes.Error)
+			requireOutcomeAttributes(t, observation, noOutcome)
 		})
 	}
 }
