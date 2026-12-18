@@ -1036,27 +1036,51 @@ func TestAttestKeepsOtherPayloadAttestationDataFailuresAsFailed(t *testing.T) {
 }
 
 func TestAttestKeepsSigningAndSubmissionFailuresAsFailedWhateverTheirCause(t *testing.T) {
-	cause := fmt.Errorf("beacon node: %w", eth2client.ErrNoPayloadAttestationData)
+	// A component can return the no-data error alone, or the whole data failure that only an injected one wraps.
+	noDataCause := fmt.Errorf("beacon node: %w", eth2client.ErrNoPayloadAttestationData)
+	dataFailureCause := fmt.Errorf("%w: %w", payloadattester.ErrPayloadAttestationDataUnavailable, eth2client.ErrNoPayloadAttestationData)
 	tests := []struct {
-		name     string
-		scenario attestScenario
-		err      string
-		message  string
-		outcomes map[string]float64
+		name        string
+		scenario    attestScenario
+		cause       error
+		err         string
+		message     string
+		outcomes    map[string]float64
+		unavailable bool
 	}{
 		{
 			name:     "SigningFailure",
-			scenario: attestScenario{validators: 1, results: []dataResult{gloasData(12)}, signer: errSigner{err: cause}},
+			scenario: attestScenario{validators: 1, results: []dataResult{gloasData(12)}, signer: errSigner{err: noDataCause}},
+			cause:    noDataCause,
 			err:      "failed to sign payload attestation data: beacon node: no payload attestation data available",
 			message:  "Failed to sign payload attestation data",
 			outcomes: map[string]float64{"produced": 1, "failed": 1},
 		},
 		{
 			name:     "SubmissionFailure",
-			scenario: attestScenario{validators: 1, results: []dataResult{gloasData(12)}, submitter: errSubmitter{err: cause}},
+			scenario: attestScenario{validators: 1, results: []dataResult{gloasData(12)}, submitter: errSubmitter{err: noDataCause}},
+			cause:    noDataCause,
 			err:      "failed to submit payload attestation messages: beacon node: no payload attestation data available",
 			message:  "Failed to submit payload attestation messages",
 			outcomes: map[string]float64{"produced": 1, "signed": 1, "failed": 1},
+		},
+		{
+			name:        "SigningFailureWrappingDataFailure",
+			scenario:    attestScenario{validators: 1, results: []dataResult{gloasData(12)}, signer: errSigner{err: dataFailureCause}},
+			cause:       dataFailureCause,
+			err:         "failed to sign payload attestation data: failed to obtain payload attestation data: no payload attestation data available",
+			message:     "Failed to sign payload attestation data",
+			outcomes:    map[string]float64{"produced": 1, "failed": 1},
+			unavailable: true,
+		},
+		{
+			name:        "SubmissionFailureWrappingDataFailure",
+			scenario:    attestScenario{validators: 1, results: []dataResult{gloasData(12)}, submitter: errSubmitter{err: dataFailureCause}},
+			cause:       dataFailureCause,
+			err:         "failed to submit payload attestation messages: failed to obtain payload attestation data: no payload attestation data available",
+			message:     "Failed to submit payload attestation messages",
+			outcomes:    map[string]float64{"produced": 1, "signed": 1, "failed": 1},
+			unavailable: true,
 		},
 	}
 
@@ -1065,10 +1089,11 @@ func TestAttestKeepsSigningAndSubmissionFailuresAsFailedWhateverTheirCause(t *te
 			observation := observeAttest(t, test.scenario, true)
 
 			require.EqualError(t, observation.err, test.err)
-			require.NotErrorIs(t, observation.err, payloadattester.ErrPayloadAttestationDataUnavailable)
+			require.Equal(t, test.unavailable, errors.Is(observation.err, payloadattester.ErrPayloadAttestationDataUnavailable))
+			require.ErrorIs(t, observation.err, eth2client.ErrNoPayloadAttestationData)
 			require.Equal(t, test.outcomes, observation.outcomes)
 			require.Equal(t, map[string][]string{"error": {test.message}}, logMessages(observation.logs))
-			require.True(t, observation.logs.HasLog(map[string]any{"level": "error", "message": test.message, "slot": uint64(12), "error": cause.Error()}))
+			require.True(t, observation.logs.HasLog(map[string]any{"level": "error", "message": test.message, "slot": uint64(12), "error": test.cause.Error()}))
 			requireTraces(t, observation, codes.Error)
 		})
 	}
