@@ -59,8 +59,8 @@ func TestEPBSBuilderConfigValidation(t *testing.T) {
 		{name: "BoostNull", input: config(validBuilder(`,"builder_boost_factor":null`)), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder boost factor must be an unsigned integer"},
 		{name: "BuildersNull", input: []byte(`{"version":2,"epbs_builder_config":{"builders":null}}`), err: "invalid JSON: ePBS direct builders must be an array"},
 		{name: "NullBuilder", input: config("null"), err: "invalid JSON: direct builder 0 is null"},
-		{name: "SecondBuilderUnknownField", input: config(validBuilder("") + "," + validBuilder(`,"authData":"0x01"`)), err: "invalid JSON: invalid ePBS builder config: builders[1]: direct builder has an unknown field"},
-		{name: "OverwrittenListStillChecked", input: []byte(`{"version":2,"epbs_builder_config":{"builders":[{"authData":"0x01"}],"BUILDERS":[]}}`), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder has an unknown field"},
+		{name: "SecondBuilderUnknownField", input: config(validBuilder("") + "," + validBuilder(`,"url":"https://second.example","authData":"0x01"`)), err: "invalid JSON: invalid ePBS builder config: builders[1]: direct builder has an unknown field"},
+		{name: "OverwrittenListStillChecked", input: []byte(fmt.Sprintf(`{"version":2,"epbs_builder_config":{"builders":[%s],"BUILDERS":[]}}`, validBuilder(`,"authData":"0x01"`))), err: "invalid JSON: invalid ePBS builder config: builders[0]: direct builder has an unknown field"},
 		{name: "DuplicateBuilder", input: config(validBuilder("") + "," + validBuilder("")), err: "invalid JSON: direct builder 1 duplicates an earlier URL and authorization"},
 		{name: "RootMinimumNull", input: []byte(`{"version":2,"epbs_builder_config":{"min_bid":null}}`), err: "invalid JSON: ePBS minimum bid must be a decimal string"},
 		{name: "RootMinimumEmpty", input: []byte(`{"version":2,"epbs_builder_config":{"min_bid":""}}`), err: "invalid JSON: ePBS minimum bid is invalid"},
@@ -112,6 +112,28 @@ func TestEPBSBuilderConfigValidation(t *testing.T) {
 		require.NotContains(t, err.Error(), "deadbeef")
 	})
 
+	t.Run("NonArrayBuilders", func(t *testing.T) {
+		// The messages come from encoding/json, so they are matched in part.  None may echo a value.
+		for name, test := range map[string]struct {
+			input string
+			err   string
+		}{
+			"Number":        {input: `{"version":2,"epbs_builder_config":{"builders":1}}`, err: "invalid ePBS builder config: json: cannot unmarshal number"},
+			"String":        {input: `{"version":2,"epbs_builder_config":{"builders":"secret"}}`, err: "invalid ePBS builder config: json: cannot unmarshal string"},
+			"Object":        {input: `{"version":2,"epbs_builder_config":{"builders":{"url":"secret"}}}`, err: "invalid ePBS builder config: json: cannot unmarshal object"},
+			"NumberEntry":   {input: `{"version":2,"epbs_builder_config":{"builders":[1]}}`, err: "invalid ePBS builder config: builders[0]: invalid direct builder: json: cannot unmarshal number"},
+			"StringEntry":   {input: `{"version":2,"epbs_builder_config":{"builders":["secret"]}}`, err: "invalid ePBS builder config: builders[0]: invalid direct builder: json: cannot unmarshal string"},
+			"ProposerLevel": {input: `{"version":2,"proposers":[{"proposer":"x","epbs_builder_config":{"builders":"secret"}}]}`, err: "invalid ePBS builder config: json: cannot unmarshal string"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				var parsed v2.ExecutionConfig
+				err := json.Unmarshal([]byte(test.input), &parsed)
+				require.ErrorContains(t, err, test.err)
+				require.NotContains(t, err.Error(), "secret")
+			})
+		}
+	})
+
 	t.Run("TooManyPubkeys", func(t *testing.T) {
 		pubkeys := make([]string, 65)
 		for i := range pubkeys {
@@ -151,9 +173,15 @@ func TestEPBSBuilderDefaultAuthData(t *testing.T) {
 		{name: "IDNUnicode", url: "https://bücher.example/", err: "direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data"},
 		{name: "IDNPercentEncoded", url: "https://b%C3%BCcher.example/", err: "direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data"},
 		{name: "IDNLowersToASCII", url: "https://\u212Aey.example/", err: "direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data"},
+		{name: "LoneHighByte", url: "https://a%80b.example/", err: "direct builder URL hostname is not plain ASCII; use its punycode form or set auth_data"},
 		{name: "PercentEncoded", url: "https://a%25b.example/", err: "direct builder URL hostname is percent-encoded; set auth_data"},
 		{name: "PercentEncodedASCII", url: "https://%62uilder.example/", err: "direct builder URL is invalid"},
 		{name: "UnmatchedBracket", url: "https://builder.example]/", err: "direct builder URL is invalid"},
+		// Go's URL parser already rejects a malformed IPv6 literal, so these do not get as far as the
+		// netip.ParseAddr check of defaultEPBSAuthData.  They pin that a malformed literal is never defaulted.
+		{name: "IPv6TooShort", url: "https://[1:2:3]/", err: "direct builder URL is invalid"},
+		{name: "IPv6TwoCompressions", url: "https://[1::2::3]/", err: "direct builder URL is invalid"},
+		{name: "IPv6NotHex", url: "https://[g::1]/", err: "direct builder URL is invalid"},
 		{name: "NoHostname", url: "https://:8080/", err: "direct builder URL is invalid"},
 		{name: "IPv6Zone", url: "https://[fe80::1%25eth0]/", err: "direct builder URL hostname is an IPv6 address with a zone; set auth_data"},
 	}
@@ -191,8 +219,14 @@ func TestEPBSBuilderDefaultAuthData(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var parsed v2.EPBSBuilder
-			// The zoned IPv6 host has no default, so a passing case shows the explicit value was used.
-			err := json.Unmarshal(builder("https://[fe80::1%25eth0]/", test.field+","), &parsed)
+			// An explicit value must win even where no default exists, so its cases use a zoned IPv6 host.
+			// A rejected case uses a host that does have a default, so that if its guard were missing the
+			// entry would load and sign the hostname.
+			url := "https://[fe80::1%25eth0]/"
+			if test.err != "" {
+				url = "https://builder.example.com/"
+			}
+			err := json.Unmarshal(builder(url, test.field+","), &parsed)
 			if test.err != "" {
 				require.EqualError(t, err, test.err)
 
