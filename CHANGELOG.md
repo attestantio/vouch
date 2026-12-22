@@ -1,3 +1,9 @@
+dev:
+  - document the separate combinedmajority attestation data threshold; see docs/configuration.md for details
+  - reject malformed attestation data thresholds at startup; see docs/configuration.md for details
+  - log attestation data thresholds and warn when thresholds of 0 or 1 enforce no minimum across multiple beacon nodes
+  - fix majority and combinedmajority attestation data thresholds above a strict majority
+
 1.14.0-beta.3:
   - rename "source" label to "builder_type" for vouch_beaconblockproposal_process_gloas_selections_total
   - report a payload attestation no-data error on the last attempt as outcome "no_data", not "failed"; see docs/metrics/prometheus.md for details
