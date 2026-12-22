@@ -16,6 +16,7 @@ package standard_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/attestantio/vouch/services/executionconfig/standard"
@@ -124,18 +125,21 @@ func newPrometheusMonitor(t *testing.T) *prometheusmetrics.Service {
 	return monitor
 }
 
-// TestMetricsPerInstance shows that two instances count into metrics of their own, under the names that
-// the block relay and the builder configuration use.
-func TestMetricsPerInstance(t *testing.T) {
+// The metrics of the execution configuration fetches, which every instance reports into.
+const (
+	relayTotal    = "vouch_relay_execution_config_total"
+	relayDuration = "vouch_relay_execution_config_duration_seconds"
+)
+
+// TestMetricsSharedByInstances shows that the relay and builderconfig instances report into the one set of relay
+// metrics, and that there is no set for builderconfig.
+func TestMetricsSharedByInstances(t *testing.T) {
 	ctx := context.Background()
 	monitor := newPrometheusMonitor(t)
 	recorder := &recordingScheduler{}
-	relaySucceeded := watchCounter(t, "vouch_relay_execution_config_total", "succeeded")
-	relayFailed := watchCounter(t, "vouch_relay_execution_config_total", "failed")
-	relayTimer := watchTimer(t, "vouch_relay_execution_config_duration_seconds")
-	builderSucceeded := watchCounter(t, "vouch_builderconfig_execution_config_total", "succeeded")
-	builderFailed := watchCounter(t, "vouch_builderconfig_execution_config_total", "failed")
-	builderTimer := watchTimer(t, "vouch_builderconfig_execution_config_duration_seconds")
+	succeeded := watchCounter(t, relayTotal, "succeeded")
+	failed := watchCounter(t, relayTotal, "failed")
+	timer := watchTimer(t, relayDuration)
 
 	relayMajordomo := newRecordingMajordomo()
 	relayMajordomo.respond(configURL, feeRecipient1)
@@ -160,55 +164,64 @@ func TestMetricsPerInstance(t *testing.T) {
 	require.NoError(t, err)
 
 	// Each instance has fetched once, the relay successfully and the builder configuration not.
-	require.InDelta(t, 1, relaySucceeded.increase(t), 0)
-	require.InDelta(t, 0, relayFailed.increase(t), 0)
-	require.InDelta(t, 0, builderSucceeded.increase(t), 0)
-	require.InDelta(t, 1, builderFailed.increase(t), 0)
-	require.EqualValues(t, 1, relayTimer.increase(t))
-	require.EqualValues(t, 1, builderTimer.increase(t))
-
-	// A later fetch counts into its own instance only.
-	recorder.job(t, "Fetch builderconfig execution configuration").job(ctx)
-	require.InDelta(t, 1, relaySucceeded.increase(t), 0)
-	require.InDelta(t, 2, builderFailed.increase(t), 0)
-	require.EqualValues(t, 1, relayTimer.increase(t))
-	require.EqualValues(t, 2, builderTimer.increase(t))
-}
-
-// TestMetricsSameName shows that a second instance of a name shares the metrics of the first, rather than
-// failing to register them.
-func TestMetricsSameName(t *testing.T) {
-	ctx := context.Background()
-	monitor := newPrometheusMonitor(t)
-	succeeded := watchCounter(t, "vouch_samename_execution_config_total", "succeeded")
-	timer := watchTimer(t, "vouch_samename_execution_config_duration_seconds")
-
-	for range 2 {
-		majordomoSvc := newRecordingMajordomo()
-		majordomoSvc.respond(configURL, feeRecipient1)
-		params := newGoodParams()
-		params.name = "samename"
-		params.monitor = monitor
-		params.majordomo = majordomoSvc
-		params.configURL = configURL
-		_, err := standard.New(ctx, params.options()...)
-		require.NoError(t, err)
-	}
-
-	require.InDelta(t, 2, succeeded.increase(t), 0)
+	require.InDelta(t, 1, succeeded.increase(t), 0)
+	require.InDelta(t, 1, failed.increase(t), 0)
 	require.EqualValues(t, 2, timer.increase(t))
+
+	// A later fetch of either instance counts into the same metrics.
+	recorder.job(t, "Fetch builderconfig execution configuration").job(ctx)
+	require.InDelta(t, 1, succeeded.increase(t), 0)
+	require.InDelta(t, 2, failed.increase(t), 0)
+	require.EqualValues(t, 3, timer.increase(t))
+
+	families, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	for _, family := range families {
+		require.False(t, strings.HasPrefix(family.GetName(), "vouch_builderconfig_execution_config"),
+			"unexpected metric %s", family.GetName())
+	}
 }
 
-// TestMetricsFailedAccounts shows that a fetch that cannot obtain the validating accounts counts as failed.
+// TestMetricsNullMonitor shows that an instance without prometheus metrics records nothing, although other
+// instances report into metrics that exist.
+func TestMetricsNullMonitor(t *testing.T) {
+	ctx := context.Background()
+
+	// An instance with prometheus metrics creates them, so that the instance without could count into them.
+	prometheusParams := newGoodParams()
+	prometheusParams.monitor = newPrometheusMonitor(t)
+	_, err := standard.New(ctx, prometheusParams.options()...)
+	require.NoError(t, err)
+
+	succeeded := watchCounter(t, relayTotal, "succeeded")
+	failed := watchCounter(t, relayTotal, "failed")
+	timer := watchTimer(t, relayDuration)
+
+	majordomoSvc := newRecordingMajordomo()
+	majordomoSvc.respond(configURL, feeRecipient1)
+	params := newGoodParams()
+	params.majordomo = majordomoSvc
+	params.configURL = configURL
+	_, err = standard.New(ctx, params.options()...)
+	require.NoError(t, err)
+
+	require.Equal(t, 1, majordomoSvc.requests(configURL))
+	require.InDelta(t, 0, succeeded.increase(t), 0)
+	require.InDelta(t, 0, failed.increase(t), 0)
+	require.EqualValues(t, 0, timer.increase(t))
+}
+
+// TestMetricsFailedAccounts shows that a fetch that cannot obtain the validating accounts counts as failed, for the
+// builderconfig instance as for the relay one.
 func TestMetricsFailedAccounts(t *testing.T) {
 	ctx := context.Background()
 	monitor := newPrometheusMonitor(t)
-	failed := watchCounter(t, "vouch_accountsfailing_execution_config_total", "failed")
-	succeeded := watchCounter(t, "vouch_accountsfailing_execution_config_total", "succeeded")
+	failed := watchCounter(t, relayTotal, "failed")
+	succeeded := watchCounter(t, relayTotal, "succeeded")
 	accounts := newSwitchableAccounts()
 	accounts.setFailing(true)
 	params := newGoodParams()
-	params.name = "accountsfailing"
+	params.name = "builderconfig"
 	params.monitor = monitor
 	params.accounts = accounts
 	_, err := standard.New(ctx, params.options()...)
@@ -218,54 +231,11 @@ func TestMetricsFailedAccounts(t *testing.T) {
 	require.InDelta(t, 0, succeeded.increase(t), 0)
 }
 
-// TestMetricsRegistrationFailure shows that an instance does not start if its metrics cannot be registered, as
-// when other metrics of the same name are registered with a different description.
-func TestMetricsRegistrationFailure(t *testing.T) {
-	ctx := context.Background()
-	monitor := newPrometheusMonitor(t)
-
-	tests := []struct {
-		name      string
-		collector prometheus.Collector
-	}{
-		{
-			name: "clashingcounter",
-			collector: prometheus.NewCounterVec(prometheus.CounterOpts{
-				Namespace: "vouch",
-				Subsystem: "clashingcounter_execution_config",
-				Name:      "total",
-				Help:      "Not the help of the execution configuration service",
-			}, []string{"result"}),
-		},
-		{
-			name: "clashingtimer",
-			collector: prometheus.NewHistogram(prometheus.HistogramOpts{
-				Namespace: "vouch",
-				Subsystem: "clashingtimer_execution_config",
-				Name:      "duration_seconds",
-				Help:      "Not the help of the execution configuration service",
-			}),
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			require.NoError(t, prometheus.Register(test.collector))
-			t.Cleanup(func() { prometheus.Unregister(test.collector) })
-
-			params := newGoodParams()
-			params.name = test.name
-			params.monitor = monitor
-			_, err := standard.New(ctx, params.options()...)
-			require.ErrorContains(t, err, "failed to register metrics: a previously registered descriptor")
-		})
-	}
-}
-
-// TestMetricsBuckets shows the buckets of the duration metric, as documented: increments of 0.1 seconds up to 4 seconds.
+// TestMetricsBuckets shows the buckets of the duration metric that the builderconfig instance reports into, as
+// documented: increments of 0.1 seconds up to 4 seconds.
 func TestMetricsBuckets(t *testing.T) {
 	params := newGoodParams()
-	params.name = "buckets"
+	params.name = "builderconfig"
 	params.monitor = newPrometheusMonitor(t)
 	_, err := standard.New(context.Background(), params.options()...)
 	require.NoError(t, err)
@@ -274,7 +244,7 @@ func TestMetricsBuckets(t *testing.T) {
 	require.NoError(t, err)
 	var bounds []float64
 	for _, family := range families {
-		if family.GetName() != "vouch_buckets_execution_config_duration_seconds" {
+		if family.GetName() != relayDuration {
 			continue
 		}
 		for _, bucket := range family.GetMetric()[0].GetHistogram().GetBucket() {
@@ -286,5 +256,6 @@ func TestMetricsBuckets(t *testing.T) {
 	for i := range expected {
 		expected[i] = float64(i+1) / 10
 	}
+	require.Len(t, bounds, len(expected))
 	require.InDeltaSlice(t, expected, bounds, 1e-9)
 }

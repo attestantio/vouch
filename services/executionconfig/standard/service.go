@@ -80,7 +80,7 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 		log = log.Level(parameters.logLevel)
 	}
 
-	fetchMetrics, err := newFetchMetrics(parameters.monitor, parameters.name)
+	fetchMetrics, err := newFetchMetrics(parameters.monitor)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to register metrics")
 	}

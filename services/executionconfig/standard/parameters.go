@@ -100,9 +100,8 @@ func WithValidatingAccountsProvider(provider accountmanager.ValidatingAccountsPr
 	})
 }
 
-// WithName sets the name of this instance.  The name is in the instance's log lines and metrics subsystem, and in
-// its scheduler job name unless WithJobName sets one, so that several instances can run side by side.  It becomes
-// part of a metric name, so it should be lower case letters, digits and underscores.
+// WithName sets the name of this instance.  The name is in the instance's log lines, and in its scheduler job name
+// unless WithJobName sets one, so that several instances can run side by side.  The instances share their metrics.
 func WithName(name string) Parameter {
 	return parameterFunc(func(p *parameters) {
 		p.name = name

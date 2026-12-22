@@ -21,29 +21,36 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// fetchMetrics holds the metrics of one service instance.  Each instance has its own, under a subsystem
-// derived from its name, so that instances never share a collector.
+// fetchMetrics holds the metrics of the execution configuration fetches.  Every instance reports into the same
+// ones, under the relay execution configuration subsystem, so that a fetch is counted whichever instance carries
+// it out and a consumer reads one metric before and after the Gloas fork.
 type fetchMetrics struct {
 	counter *prometheus.CounterVec
 	timer   prometheus.Histogram
 }
 
-// newFetchMetrics creates and registers the metrics for the named instance.  It returns nil if the
-// monitor does not present prometheus metrics.
-func newFetchMetrics(monitor metrics.Service, name string) (*fetchMetrics, error) {
+// newFetchMetrics creates and registers the metrics, or takes the ones that another instance registered.  It
+// returns nil if the monitor does not present prometheus metrics.
+func newFetchMetrics(monitor metrics.Service) (*fetchMetrics, error) {
 	if monitor.Presenter() != "prometheus" {
 		return nil, nil
 	}
 
-	subsystem := name + "_execution_config"
+	return registerFetchMetrics(prometheus.DefaultRegisterer)
+}
+
+// registerFetchMetrics registers the metrics with the registerer.  The metrics that are already registered with
+// it are shared, as long as they are described in the same way.
+func registerFetchMetrics(registerer prometheus.Registerer) (*fetchMetrics, error) {
+	const subsystem = "relay_execution_config"
 	counter := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: "vouch",
 		Subsystem: subsystem,
 		Name:      "total",
 		Help:      "The number of execution configuration operations",
 	}, []string{"result"})
-	if err := prometheus.Register(counter); err != nil {
-		// A second instance of the same name shares the first one's collector.
+	if err := registerer.Register(counter); err != nil {
+		// A second instance shares the first one's collector.
 		var alreadyRegisteredError prometheus.AlreadyRegisteredError
 		if !errors.As(err, &alreadyRegisteredError) {
 			return nil, err
@@ -65,7 +72,7 @@ func newFetchMetrics(monitor metrics.Service, name string) (*fetchMetrics, error
 			3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.0,
 		},
 	})
-	if err := prometheus.Register(timer); err != nil {
+	if err := registerer.Register(timer); err != nil {
 		var alreadyRegisteredError prometheus.AlreadyRegisteredError
 		if !errors.As(err, &alreadyRegisteredError) {
 			return nil, err
