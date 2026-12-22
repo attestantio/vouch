@@ -170,24 +170,15 @@ There is also a companion metric `vouch_relay_auction_block_duration_seconds_cou
 
 `vouch_relay_builder_bid_duration_seconds_bucket` is provided as a histogram, with buckets in increments of 0.1 seconds up to 4 seconds.  It provides details of the total time taken for Vouch to serve builder bid requests from beacon nodes.  There is also a companion metric `vouch_relay_builder_bid_duration_seconds_count`, which is a simple count of the number of operations that have taken place.
 
-`vouch_relay_execution_config_duration_seconds_bucket` is provided as a histogram, with buckets in increments of 0.1 seconds up to 4 seconds.  It provides details of the total time taken for Vouch to obtain the execution configuration from the local or remote source.  There is also a companion metric `vouch_relay_execution_config_duration_seconds_count`, which is a simple count of the number of operations that have taken place.
+`vouch_relay_execution_config_duration_seconds_bucket` is provided as a histogram, with buckets in increments of 0.1 seconds up to 4 seconds.  It provides details of the total time taken for Vouch to obtain the execution configuration, for the block relay and for the builder configuration, from the local or remote source.  There is also a companion metric `vouch_relay_execution_config_duration_seconds_count`, which is a simple count of the number of operations that have taken place.
 
-`vouch_relay_execution_config_total` provides the number of attempts to obtain the execution configuration.  It has a single label:
+`vouch_relay_execution_config_total` provides the number of attempts to obtain the execution configuration, for the block relay and for the builder configuration.  It has a single label:
 
   - `result` is `succeeded` if the execution configuration was obtained, or `failed` if it was not
 
-Vouch stops obtaining this execution configuration at the Gloas fork epoch, and does not start the block relay, so does not provide these metrics, if it starts at or after it.
+Vouch stops obtaining the block relay execution configuration at the Gloas fork epoch, and does not start the block relay if it starts at or after it.  On a chain that schedules Gloas, Vouch also obtains the execution configuration supplied under the `builderconfig` key from startup, and counts it in these two metrics, so both fetches count until the fork epoch.
 
 `vouch_relay_validator_registrations_duration_seconds_bucket` is provided as a histogram, with buckets in increments of 0.1 seconds up to 4 seconds.  It provides details of the total time taken for Vouch to serve validator registration requests from beacon nodes.  There is also a companion metric `vouch_relay_validator_registrations_duration_seconds_count`, which is a simple count of the number of operations that have taken place.
-
-## Builder configuration
-Builder configuration metrics provide information about obtaining the execution configuration that applies from Gloas, which is supplied under the `builderconfig` key.  They are provided if the chain schedules Gloas.
-
-`vouch_builderconfig_execution_config_duration_seconds_bucket` is provided as a histogram, with buckets in increments of 0.1 seconds up to 4 seconds.  It provides details of the total time taken for Vouch to obtain the execution configuration from the local or remote source.  There is also a companion metric `vouch_builderconfig_execution_config_duration_seconds_count`, which is a simple count of the number of operations that have taken place.
-
-`vouch_builderconfig_execution_config_total` provides the number of attempts to obtain the execution configuration.  It has a single label:
-
-  - `result` is `succeeded` if the execution configuration was obtained, or `failed` if it was not
 
 ## Sync Committee Verification
 
