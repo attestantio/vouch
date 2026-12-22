@@ -16,6 +16,8 @@ package standard_test
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -174,12 +176,43 @@ func TestMetricsSharedByInstances(t *testing.T) {
 	require.InDelta(t, 2, failed.increase(t), 0)
 	require.EqualValues(t, 3, timer.increase(t))
 
+	// A builderconfig fetch that succeeds counts as a success too.
+	builderMajordomo.respond(configURL, feeRecipient1)
+	recorder.job(t, "Fetch builderconfig execution configuration").job(ctx)
+	require.InDelta(t, 2, succeeded.increase(t), 0)
+	require.InDelta(t, 2, failed.increase(t), 0)
+	require.EqualValues(t, 4, timer.increase(t))
+
 	families, err := prometheus.DefaultGatherer.Gather()
 	require.NoError(t, err)
 	for _, family := range families {
 		require.False(t, strings.HasPrefix(family.GetName(), "vouch_builderconfig_execution_config"),
 			"unexpected metric %s", family.GetName())
 	}
+}
+
+// TestMetricsRegistrationFailure shows that an instance does not start if its metrics clash with metrics that are
+// already registered.  The default registry of this process already holds the real metrics, so the clash is set up
+// in a process of its own.
+func TestMetricsRegistrationFailure(t *testing.T) {
+	const clashEnv = "VOUCH_EXECUTIONCONFIG_METRICS_CLASH"
+	if os.Getenv(clashEnv) != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestMetricsRegistrationFailure$")
+		cmd.Env = append(os.Environ(), clashEnv+"=1")
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(output))
+
+		return
+	}
+
+	require.NoError(t, prometheus.Register(prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: relayTotal,
+		Help: "A clashing metric",
+	}, []string{"result"})))
+	params := newGoodParams()
+	params.monitor = newPrometheusMonitor(t)
+	_, err := standard.New(context.Background(), params.options()...)
+	require.ErrorContains(t, err, "failed to register metrics")
 }
 
 // TestMetricsNullMonitor shows that an instance without prometheus metrics records nothing, although other
