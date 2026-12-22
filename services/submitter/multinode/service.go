@@ -42,6 +42,7 @@ type Service struct {
 	syncCommitteeContributionsSubmitters  map[string]eth2client.SyncCommitteeContributionsSubmitter
 	payloadAttestationMessagesSubmitters  map[string]submitter.PayloadAttestationMessagesSubmitter
 	proposerPreferencesSubmitters         map[string]eth2client.ProposerPreferencesSubmitter
+	builderPreferencesSubmitters          map[string]eth2client.BuilderPreferencesSubmitter
 }
 
 // New creates a new multinode submitter.
@@ -73,6 +74,7 @@ func New(_ context.Context, params ...Parameter) (*Service, error) {
 		syncCommitteeContributionsSubmitters:  parameters.syncCommitteeContributionsSubmitters,
 		payloadAttestationMessagesSubmitters:  parameters.payloadAttestationMessagesSubmitters,
 		proposerPreferencesSubmitters:         parameters.proposerPreferencesSubmitters,
+		builderPreferencesSubmitters:          parameters.builderPreferencesSubmitters,
 	}
 	log.Trace().Int64("process_concurrency", s.processConcurrency).Msg("Set process concurrency")
 

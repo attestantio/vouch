@@ -314,4 +314,8 @@ func (s *Service) publishProposerPreferencesDuty(
 	if err := s.proposerPreferences.Publish(ctx, preferenceDuty); err != nil {
 		s.log.Error().Err(err).Uint64("proposal_slot", uint64(duty.Slot)).Msg("Failed to publish proposer preferences")
 	}
+	if s.builderPreferences != nil && config.EPBSBuilderConfig != nil {
+		// Builder preferences are optional, so they never hold up later duties' proposer preferences.
+		go s.builderPreferences.PublishBuilderPreferences(ctx, account, duty.Slot, config.EPBSBuilderConfig.Builders)
+	}
 }

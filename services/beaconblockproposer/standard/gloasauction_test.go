@@ -16,6 +16,7 @@ package standard_test
 import (
 	"context"
 	"math"
+	"sync"
 	"testing"
 
 	consensusapi "github.com/attestantio/go-eth2-client/api"
@@ -150,13 +151,18 @@ func (p *recordingExecutionConfigProvider) ProposerConfig(_ context.Context, _ e
 	return p.config, p.err
 }
 
+// capturingBuilderRequestAuthSigner locks because Vouch signs each direct builder's
+// authorization concurrently.
 type capturingBuilderRequestAuthSigner struct {
+	mu        sync.Mutex
 	auth      *gloas.BuilderRequestAuth
 	signature phase0.BLSSignature
 	calls     int
 }
 
 func (s *capturingBuilderRequestAuthSigner) SignBuilderRequestAuth(_ context.Context, _ e2wtypes.Account, auth *gloas.BuilderRequestAuth) (phase0.BLSSignature, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.calls++
 	s.auth = auth
 

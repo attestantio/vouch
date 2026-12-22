@@ -38,6 +38,7 @@ type parameters struct {
 	payloadAttestationMessagesSubmitter   submitter.PayloadAttestationMessagesSubmitter
 	proposerPreferencesSubmitter          eth2client.ProposerPreferencesSubmitter
 	proposerPreferencesSubmitters         map[string]eth2client.ProposerPreferencesSubmitter
+	builderPreferencesSubmitters          map[string]eth2client.BuilderPreferencesSubmitter
 }
 
 // Parameter is the interface for service parameters.
@@ -132,6 +133,13 @@ func WithProposalPreparationsSubmitter(submitter eth2client.ProposalPreparations
 func WithPayloadAttestationMessagesSubmitter(submitter submitter.PayloadAttestationMessagesSubmitter) Parameter {
 	return parameterFunc(func(p *parameters) {
 		p.payloadAttestationMessagesSubmitter = submitter
+	})
+}
+
+// WithBuilderPreferencesSubmitters sets the builder preferences submitters.
+func WithBuilderPreferencesSubmitters(submitters map[string]eth2client.BuilderPreferencesSubmitter) Parameter {
+	return parameterFunc(func(p *parameters) {
+		p.builderPreferencesSubmitters = submitters
 	})
 }
 

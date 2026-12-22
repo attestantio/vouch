@@ -113,20 +113,6 @@ func TestAttestationDelay(t *testing.T) {
 	}
 }
 
-// TestMaxAttestationDelayOverride confirms the controller's override moves the pre-Gloas deadline
-// only, as the controller ignores it on Gloas slots.
-func TestMaxAttestationDelayOverride(t *testing.T) {
-	s, err := newStaticDelayService(t, fixedSpecProvider{
-		"SECONDS_PER_SLOT": 12 * time.Second,
-		"SLOTS_PER_EPOCH":  uint64(slotsPerEpoch),
-		"GLOAS_FORK_EPOCH": uint64(gloasForkEpoch),
-	}, WithMaxAttestationDelay(6*time.Second))
-	require.NoError(t, err)
-
-	require.Equal(t, 6*time.Second, s.attestationDelay(slotsPerEpoch*gloasForkEpoch-1))
-	require.Equal(t, 3*time.Second, s.attestationDelay(slotsPerEpoch*gloasForkEpoch))
-}
-
 // TestAttesterDelayWithinSlot confirms startup is refused when the pool check would fall at or
 // after the end of the slot, where a takeover attestation is always late.
 func TestAttesterDelayWithinSlot(t *testing.T) {
@@ -135,18 +121,14 @@ func TestAttesterDelayWithinSlot(t *testing.T) {
 	tests := []struct {
 		name          string
 		fork          any
-		override      time.Duration
 		attesterDelay time.Duration
 		err           string
 	}{
-		{name: "OverrideAtSlotEnd", override: 11 * time.Second, attesterDelay: time.Second, err: fmt.Sprintf(preGloasErr, "11s", "1s")},
-		{name: "OverrideWithinSlot", override: 10 * time.Second, attesterDelay: time.Second},
 		{name: "AttesterDelayAtSlotEnd", attesterDelay: 8 * time.Second, err: fmt.Sprintf(preGloasErr, "4s", "8s")},
 		{name: "AttesterDelayWithinSlot", attesterDelay: 7 * time.Second},
 		{name: "AttesterDelayBeforeGloas", fork: uint64(gloasForkEpoch), attesterDelay: 8 * time.Second, err: fmt.Sprintf(preGloasErr, "4s", "8s") + " until Gloas activates at epoch 5"},
-		{name: "GloasScheduled", fork: uint64(gloasForkEpoch), override: 2 * time.Second, attesterDelay: 9 * time.Second, err: fmt.Sprintf(gloasErr, "3s", "9s")},
-		{name: "GloasNotScheduled", override: 2 * time.Second, attesterDelay: 9 * time.Second},
-		{name: "GloasFromGenesis", fork: uint64(0), override: 11 * time.Second, attesterDelay: 8 * time.Second},
+		{name: "GloasActive", fork: uint64(0), attesterDelay: 9 * time.Second, err: fmt.Sprintf(gloasErr, "3s", "9s")},
+		{name: "GloasFromGenesis", fork: uint64(0), attesterDelay: 8 * time.Second},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -157,7 +139,7 @@ func TestAttesterDelayWithinSlot(t *testing.T) {
 			if test.fork != nil {
 				spec["GLOAS_FORK_EPOCH"] = test.fork
 			}
-			_, err := newStaticDelayService(t, spec, WithMaxAttestationDelay(test.override), WithAttesterDelay(test.attesterDelay))
+			_, err := newStaticDelayService(t, spec, WithAttesterDelay(test.attesterDelay))
 			if test.err != "" {
 				require.EqualError(t, err, test.err)
 				return

@@ -86,6 +86,7 @@ func TestPropose(t *testing.T) {
 	tests := []struct {
 		name       string
 		data       *beaconblockproposer.Duty
+		submitErr  error
 		err        string
 		logEntries []map[string]any
 	}{
@@ -112,6 +113,12 @@ func TestPropose(t *testing.T) {
 				},
 			},
 		},
+		{
+			name:      "SubmissionFails",
+			data:      duty(phase0.BLSSignature{0x01}, account),
+			submitErr: errors.New("refused"),
+			err:       "failed to propose block: failed to submit proposal: refused",
+		},
 	}
 
 	for _, test := range tests {
@@ -123,7 +130,7 @@ func TestPropose(t *testing.T) {
 				standard.WithExecutionConfigProvider(executionConfigProvider),
 				standard.WithChainTime(chainTime),
 				standard.WithValidatingAccountsProvider(validatingAccountsProvider),
-				standard.WithProposalSubmitter(&capturingProposalSubmitter{}),
+				standard.WithProposalSubmitter(&capturingProposalSubmitter{err: test.submitErr}),
 				standard.WithExecutionPayloadEnvelopeSubmitter(consensusClient),
 				standard.WithRANDAORevealSigner(signer),
 				standard.WithGraffitiProvider(graffitiProvider),

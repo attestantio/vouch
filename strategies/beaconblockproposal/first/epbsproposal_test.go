@@ -160,6 +160,7 @@ func TestEPBSProposalObservability(t *testing.T) {
 	require.Equal(t, "first", response.Metadata["vouch.strategy"])
 	require.Equal(t, "stable-provider", response.Metadata["vouch.provider"])
 	require.Equal(t, "builder_api", response.Metadata["vouch.source"])
+	require.Equal(t, "https://builder.example", response.Metadata["vouch.builder_url"])
 	require.True(t, capture.HasLog(map[string]any{
 		"message":             "ePBS proposal provider completed",
 		"slot":                uint64(1),
@@ -474,20 +475,18 @@ func TestEPBSProposalFailureObservability(t *testing.T) {
 				"rejection_reason": test.rejectionReason,
 			}))
 			if test.outcome == "rejected" {
-				var rejectionEntry map[string]any
-				for _, entry := range capture.Entries() {
-					if entry["message"] == "ePBS proposal provider completed" && entry["outcome"] == "rejected" {
-						rejectionEntry = entry
-						break
-					}
-				}
-				require.NotNil(t, rejectionEntry)
-				require.Equal(t, "p2p_builder", rejectionEntry["source"])
-				require.Equal(t, float64(7), rejectionEntry["builder_index"])
-				require.Equal(t, false, rejectionEntry["value_known"])
-				require.Equal(t, "unknown", rejectionEntry["execution_value"])
-				require.Equal(t, false, rejectionEntry["payload_included"])
-				require.Equal(t, false, rejectionEntry["builder_url_present"])
+				require.True(t, capture.HasLog(map[string]any{
+					"message":             "ePBS proposal provider completed",
+					"provider":            "failed-provider",
+					"outcome":             "rejected",
+					"rejection_reason":    test.rejectionReason,
+					"source":              "p2p_builder",
+					"builder_index":       uint64(7),
+					"value_known":         false,
+					"execution_value":     "unknown",
+					"payload_included":    false,
+					"builder_url_present": false,
+				}), "%v", capture.Entries())
 			}
 			require.True(t, capture.HasLog(map[string]any{
 				"message":          "ePBS proposal selection completed",

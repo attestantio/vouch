@@ -1,4 +1,4 @@
-// Copyright © 2022 Attestant Limited.
+// Copyright © 2022 - 2026 Attestant Limited.
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -26,8 +26,6 @@ var (
 	builderBidCounter                *prometheus.CounterVec
 	builderBidTimer                  prometheus.Histogram
 	builderBidDeltas                 *prometheus.HistogramVec
-	executionConfigCounter           *prometheus.CounterVec
-	executionConfigTimer             prometheus.Histogram
 	validatorRegistrationsCounter    *prometheus.CounterVec
 	validatorRegistrationsGeneration *prometheus.CounterVec
 	validatorRegistrationsTimer      prometheus.Histogram
@@ -49,34 +47,6 @@ func registerMetrics(ctx context.Context, monitor metrics.Service) error {
 }
 
 func registerPrometheusMetrics(_ context.Context) error {
-	executionConfigCounter = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Namespace: "vouch",
-		Subsystem: "relay_execution_config",
-		Name:      "total",
-		Help:      "The number of execution configuration operations",
-	}, []string{"result"})
-	if err := prometheus.Register(executionConfigCounter); err != nil {
-		return err
-	}
-	executionConfigCounter.WithLabelValues("succeeded").Add(0)
-	executionConfigCounter.WithLabelValues("failed").Add(0)
-
-	executionConfigTimer = prometheus.NewHistogram(prometheus.HistogramOpts{
-		Namespace: "vouch",
-		Subsystem: "relay_execution_config",
-		Name:      "duration_seconds",
-		Help:      "The time vouch spends in the execution config operation.",
-		Buckets: []float64{
-			0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0,
-			1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0,
-			2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9, 3.0,
-			3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.0,
-		},
-	})
-	if err := prometheus.Register(executionConfigTimer); err != nil {
-		return err
-	}
-
 	builderBidCounter = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: "vouch",
 		Subsystem: "relay_builder_bid",
@@ -169,21 +139,6 @@ func monitorBuilderBid(duration time.Duration, succeeded bool) {
 		builderBidCounter.WithLabelValues("succeeded").Add(1)
 	} else {
 		builderBidCounter.WithLabelValues("failed").Add(1)
-	}
-}
-
-// monitorExecutionConfig provides metrics for an execution config operation.
-func monitorExecutionConfig(duration time.Duration, succeeded bool) {
-	if executionConfigTimer == nil {
-		// Not yet registered.
-		return
-	}
-
-	executionConfigTimer.Observe(duration.Seconds())
-	if succeeded {
-		executionConfigCounter.WithLabelValues("succeeded").Add(1)
-	} else {
-		executionConfigCounter.WithLabelValues("failed").Add(1)
 	}
 }
 

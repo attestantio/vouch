@@ -15,7 +15,9 @@ package beaconblockproposer
 
 import (
 	"context"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/attestantio/vouch/util"
@@ -31,6 +33,20 @@ const (
 	MetadataProvider = "vouch.provider"
 	// MetadataSource identifies where the beacon node obtained the execution payload bid.
 	MetadataSource = "vouch.source"
+	// MetadataBuilderURL holds the Eth-Builder-Url the beacon node returned with the selected response.
+	MetadataBuilderURL = "vouch.builder_url"
+)
+
+// Values of MetadataSource.
+const (
+	// SourceSelfBuild is a proposal the beacon node built itself.
+	SourceSelfBuild = "self_build"
+	// SourceP2PBuilder is a builder bid the beacon node received over P2P.
+	SourceP2PBuilder = "p2p_builder"
+	// SourceBuilderAPI is a builder bid the beacon node obtained from a direct builder.
+	SourceBuilderAPI = "builder_api"
+	// SourceUnknown is a proposal whose source was not recorded.
+	SourceUnknown = "unknown"
 )
 
 var endpointInError = regexp.MustCompile(`(?i)(?:https?|grpc)://\S+`)
@@ -93,18 +109,26 @@ func ClientDetailsAttributes(provider string) []attribute.KeyValue {
 
 // BuilderURLPresent reports whether response metadata contains a non-empty builder URL.
 func BuilderURLPresent(metadata map[string]any) bool {
-	// Metadata keys come from response headers, which can arrive with any casing, so more than
-	// one spelling of the key can be present.  Map iteration order is random, so returning on the
-	// first match would make the answer depend on that order: keep looking until one carries a
-	// value.
-	for key, value := range metadata {
+	return BuilderURL(metadata) != ""
+}
+
+// BuilderURL returns the non-empty Eth-Builder-Url in beacon node response metadata, or "".
+func BuilderURL(metadata map[string]any) string {
+	// The header arrives under its canonical spelling.  Other spellings can come from the
+	// response body's top-level keys, which are merged into the metadata after the headers, so a
+	// body key with the canonical spelling replaces the header.  The canonical key is read first,
+	// and the rest in a fixed order rather than in random map order.
+	if builderURL, isString := metadata["Eth-Builder-Url"].(string); isString && builderURL != "" {
+		return builderURL
+	}
+	for _, key := range slices.Sorted(maps.Keys(metadata)) {
 		if !strings.EqualFold(key, "Eth-Builder-Url") {
 			continue
 		}
-		if builderURL, isString := value.(string); isString && builderURL != "" {
-			return true
+		if builderURL, isString := metadata[key].(string); isString && builderURL != "" {
+			return builderURL
 		}
 	}
 
-	return false
+	return ""
 }

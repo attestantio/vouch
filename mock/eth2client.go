@@ -20,6 +20,7 @@ import (
 	"errors"
 	"math/big"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/OffchainLabs/go-bitfield"
@@ -30,6 +31,7 @@ import (
 	"github.com/attestantio/go-eth2-client/spec/altair"
 	"github.com/attestantio/go-eth2-client/spec/bellatrix"
 	"github.com/attestantio/go-eth2-client/spec/capella"
+	"github.com/attestantio/go-eth2-client/spec/gloas"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 )
 
@@ -1817,4 +1819,21 @@ func (m *SleepyAttestationPoolProvider) AttestationPool(ctx context.Context,
 ) {
 	time.Sleep(m.wait)
 	return m.next.AttestationPool(ctx, opts)
+}
+
+// BuilderPreferencesSubmitter is a mock for eth2client.BuilderPreferencesSubmitter that records
+// the submitted entries and returns the configured error.
+type BuilderPreferencesSubmitter struct {
+	Entries []*gloas.BuilderPreferencesEntry
+	Err     error
+	mu      sync.Mutex
+}
+
+// SubmitBuilderPreferences is a mock.
+func (m *BuilderPreferencesSubmitter) SubmitBuilderPreferences(_ context.Context, opts *api.SubmitBuilderPreferencesOpts) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Entries = opts.Entries
+
+	return m.Err
 }

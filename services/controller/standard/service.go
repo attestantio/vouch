@@ -79,6 +79,7 @@ type Service struct {
 	syncCommitteesSubscriber     synccommitteesubscriber.Service
 	payloadAttester              payloadattester.Service
 	beaconBlockProposer          beaconblockproposer.Service
+	builderPreferences           beaconblockproposer.BuilderPreferencesPublisher
 	proposerPreferences          proposerpreferences.Publisher
 	attestationAggregator        attestationaggregator.Service
 	beaconCommitteeSubscriber    beaconcommitteesubscriber.Service
@@ -248,6 +249,10 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 		proposerPreferencesDutiesCache:    make(map[proposerDutiesCacheKey][]*apiv1.ProposerDuty),
 	}
 
+	if publisher, ok := parameters.beaconBlockProposer.(beaconblockproposer.BuilderPreferencesPublisher); ok {
+		s.builderPreferences = publisher
+	}
+
 	// Subscribe to head events.  This allows us to go early for attestations if a block arrives, as well as
 	// re-request duties if there is a change in beacon block.
 	// This also allows us to re-request duties if the dependent roots change.
@@ -339,6 +344,9 @@ func (s *Service) startTickers(ctx context.Context,
 		s.log.Trace().Msg("Starting proposals preparer ticker")
 		if err := s.startProposalsPreparer(ctx); err != nil {
 			return errors.Wrap(err, "failed to start proposals preparer")
+		}
+		if err := s.scheduleGloasForkPreparation(ctx); err != nil {
+			return err
 		}
 	}
 

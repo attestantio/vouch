@@ -17,6 +17,7 @@ import (
 	"errors"
 
 	eth2client "github.com/attestantio/go-eth2-client"
+	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/attestantio/vouch/services/accountmanager"
 	"github.com/attestantio/vouch/services/blockrelay"
 	"github.com/attestantio/vouch/services/chaintime"
@@ -30,8 +31,10 @@ type parameters struct {
 	chainTimeService               chaintime.Service
 	validatingAccountsProvider     accountmanager.ValidatingAccountsProvider
 	executionConfigProvider        blockrelay.ExecutionConfigProvider
+	gloasExecutionConfigProvider   blockrelay.ExecutionConfigProvider
 	logLevel                       zerolog.Level
 	proposalPreparationsSubmitters []eth2client.ProposalPreparationsSubmitter
+	gloasForkEpoch                 phase0.Epoch
 }
 
 // Parameter is the interface for service parameters.
@@ -81,17 +84,34 @@ func WithProposalPreparationsSubmitters(submitters []eth2client.ProposalPreparat
 }
 
 // WithExecutionConfigProvider sets the execution configuration provider.
+// This is the provider for preparations that are sent before the Gloas fork.
 func WithExecutionConfigProvider(provider blockrelay.ExecutionConfigProvider) Parameter {
 	return parameterFunc(func(p *parameters) {
 		p.executionConfigProvider = provider
 	})
 }
 
+// WithGloasExecutionConfigProvider sets the execution configuration provider for preparations that are sent
+// from the last slot before the Gloas fork.  Without it the execution configuration provider is always used.
+func WithGloasExecutionConfigProvider(provider blockrelay.ExecutionConfigProvider) Parameter {
+	return parameterFunc(func(p *parameters) {
+		p.gloasExecutionConfigProvider = provider
+	})
+}
+
+// WithGloasForkEpoch sets the epoch of the Gloas fork.  Without it the fork is not scheduled.
+func WithGloasForkEpoch(epoch phase0.Epoch) Parameter {
+	return parameterFunc(func(p *parameters) {
+		p.gloasForkEpoch = epoch
+	})
+}
+
 // parseAndCheckParameters parses and checks parameters to ensure that mandatory parameters are present and correct.
 func parseAndCheckParameters(params ...Parameter) (*parameters, error) {
 	parameters := parameters{
-		logLevel: zerolog.GlobalLevel(),
-		monitor:  nullmetrics.New(),
+		logLevel:       zerolog.GlobalLevel(),
+		monitor:        nullmetrics.New(),
+		gloasForkEpoch: chaintime.FarFutureEpoch,
 	}
 	for _, p := range params {
 		if params != nil {
@@ -113,6 +133,9 @@ func parseAndCheckParameters(params ...Parameter) (*parameters, error) {
 	}
 	if parameters.executionConfigProvider == nil {
 		return nil, errors.New("no execution configuration provider specified")
+	}
+	if parameters.gloasForkEpoch != chaintime.FarFutureEpoch && parameters.gloasExecutionConfigProvider == nil {
+		return nil, errors.New("no Gloas execution configuration provider specified")
 	}
 
 	return &parameters, nil

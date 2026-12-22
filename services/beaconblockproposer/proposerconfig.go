@@ -30,6 +30,7 @@ type ProposerConfig struct {
 
 type proposerConfigJSON struct {
 	FeeRecipient      string             `json:"fee_recipient"`
+	GasLimit          string             `json:"gas_limit"`
 	EPBSBuilderConfig *EPBSBuilderConfig `json:"epbs_builder_config,omitempty"`
 	Relays            []*RelayConfig     `json:"relays"`
 }
@@ -38,6 +39,7 @@ type proposerConfigJSON struct {
 func (p *ProposerConfig) MarshalJSON() ([]byte, error) {
 	return json.Marshal(&proposerConfigJSON{
 		FeeRecipient:      fmt.Sprintf("%#x", p.FeeRecipient),
+		GasLimit:          fmt.Sprintf("%d", p.GasLimit),
 		EPBSBuilderConfig: p.EPBSBuilderConfig,
 		Relays:            p.Relays,
 	})

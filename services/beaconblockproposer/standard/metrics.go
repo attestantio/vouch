@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/attestantio/go-eth2-client/spec/phase0"
+	"github.com/attestantio/vouch/services/beaconblockproposer"
 	"github.com/attestantio/vouch/services/metrics"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -30,6 +31,7 @@ var (
 	beaconBlockProposalProcessLatestSlot prometheus.Gauge
 	beaconBlockProposalSource            *prometheus.CounterVec
 	gloasProposalSelections              *prometheus.CounterVec
+	builderURLEchoes                     *prometheus.CounterVec
 )
 
 func registerMetrics(ctx context.Context, monitor metrics.Service) error {
@@ -121,8 +123,18 @@ func registerPrometheusMetrics(_ context.Context) error {
 		Subsystem: "beaconblockproposal_process",
 		Name:      "gloas_selections_total",
 		Help:      "The number of selected Gloas proposals by bounded policy and source classes.",
-	}, []string{"strategy", "requested_preference", "source"})
+	}, []string{"strategy", "requested_preference", "builder_type"})
 	if err := prometheus.Register(gloasProposalSelections); err != nil {
+		return err
+	}
+
+	builderURLEchoes = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "vouch",
+		Subsystem: "beaconblockproposal_process",
+		Name:      "builder_url_echoes_total",
+		Help:      "The number of builder-backed Gloas proposals by how their builder URL was echoed.",
+	}, []string{"result"})
+	if err := prometheus.Register(builderURLEchoes); err != nil {
 		return err
 	}
 
@@ -182,11 +194,21 @@ func monitorGloasProposalSelection(strategy string, requestedPreference string, 
 		requestedPreference = "unknown"
 	}
 	switch source {
-	case "self_build", "p2p_builder", "builder_api":
+	case beaconblockproposer.SourceSelfBuild, beaconblockproposer.SourceP2PBuilder, beaconblockproposer.SourceBuilderAPI:
 	default:
-		source = "unknown"
+		source = beaconblockproposer.SourceUnknown
 	}
 	gloasProposalSelections.WithLabelValues(strategy, requestedPreference, source).Inc()
+}
+
+// monitorBuilderURLEcho is called when Vouch has decided how to echo the builder URL of a
+// selected builder-backed Gloas proposal that is not a P2P win.
+func monitorBuilderURLEcho(result string) {
+	if builderURLEchoes == nil {
+		return
+	}
+
+	builderURLEchoes.WithLabelValues(result).Inc()
 }
 
 // monitorBeaconBlockProposalSource is called to tag the source of a beacon block proposal.

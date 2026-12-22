@@ -115,12 +115,36 @@ There is also a companion metric `vouch_client_operation_requests_total`, which 
 
   - `strategy` is the beacon block proposal strategy that selected the proposal: "best", "first", "simple" or "unknown"
   - `requested_preference` is the auction preference Vouch requested, derived from the builder boost factor: "self_build_preferred" below 100, "value_maximizing" at 100 and "builder_preferred" above 100
-  - `source` is where the selected proposal's execution payload came from: "self_build", "p2p_builder", "builder_api" or "unknown"
+  - `builder_type` is where the selected proposal's execution payload came from: "self_build", "p2p_builder", "builder_api" or "unknown"
+
+`vouch_beaconblockproposal_process_builder_url_echoes_total` counts, for each Gloas proposal Vouch selected whose payload a builder won and that is not a P2P win, how the `Eth-Builder-Url` the beacon node returned is echoed to the beacon nodes Vouch publishes through.  It is counted at selection, before the block is signed and published.  It has one label, `result`:
+
+  - "exact" the URL equals a direct-builder URL Vouch requested for the slot, and is echoed
+  - "normalized" the URL equals one requested URL only after lowercasing the scheme and host (except an IPv6 zone, which keeps its case), dropping the default port and writing an empty path as "/", and the requested URL is echoed, because some beacon nodes forward only to the exact URL they requested bids from
+  - "unmatched" the URL matches no requested URL; it is echoed as returned and a warning is logged
+  - "ambiguous" the URL matches more than one requested URL after normalisation; it is echoed as returned and a warning is logged
+  - "invalid" the URL is not an absolute http or https URL of printable ASCII without spaces, of at most 2048 bytes; it is not echoed, even when it equals a requested URL, and a warning is logged
+  - "missing" the proposal strategy passed on no URL although the proposal's source was not "p2p_builder"; nothing is echoed and a warning is logged
+
+Only requested URLs that pass the "invalid" checks are matched, exactly or after normalisation, so a requested URL that fails them is never echoed.
+
+"unmatched" also occurs when a beacon node runs an auction with builders of its own, when Vouch requested no direct builders because it could not sign their authorisation, or when a Lighthouse node returns a configured URL that is not in canonical form, for example one with dot segments, a short IPv4 or long IPv6 address, a non-ASCII host or an empty port.  Otherwise only "exact" and "normalized" are expected, so an increase in the other results is worth an alert.
 
 `vouch_proposerpreferences_provider_events_total` counts proposer preferences outcomes per beacon node.  It has two labels:
 
   - `provider` is the beacon node's configured position, such as "beacon-1", rather than its endpoint
   - `outcome` is "accepted" or "rejected" for a preferences submission, or "builder_bid_rejected" when a builder-backed proposal from the node was discarded because the node had not accepted the current preferences
+
+`vouch_payloadattestation_process_events_total` counts payload attestation outcomes per validator.  It has one label, `outcome`:
+
+  - "scheduled" the validator is in the payload attestation duty Vouch scheduled for the slot; this counts every such validator, including those Vouch holds no account for, so it can exceed the other outcomes
+  - "produced" payload attestation data was obtained
+  - "signed" the payload attestation was signed
+  - "submitted" the payload attestation was submitted
+  - "failed" the last attempt could not obtain valid payload attestation data and did not end with the no-data error, or Vouch could not sign or submit the attestation; an error is logged
+  - "no_data" the last attempt to obtain payload attestation data ended with the no-data error, which is a beacon node's HTTP 204 answer, possibly wrapped by a strategy, so Vouch did not attest; the message "No usable payload attestation data obtained; not attesting" is logged at debug level, so set `payloadattester.log-level` to `debug` to see it, and the `Attest` trace span has the attribute `outcome` set to "no_data" and no Error status
+
+The other outcomes count only validators Vouch holds an account for, and a validator is counted at each stage its attestation reaches, so "produced", "signed" and "submitted" overlap.  "no_data" means no usable data was obtained, not that the slot is empty or the network healthy.  It can hide failures of other beacon nodes, whichever payload attestation data strategy is used, so confirm block production separately.
 
 Network metrics provide information about the network from Vouch's point of view.  Although these are not under Vouch's control, they have an impact on the performance of the validator.  The specific metrics are:
 
@@ -148,7 +172,22 @@ There is also a companion metric `vouch_relay_auction_block_duration_seconds_cou
 
 `vouch_relay_execution_config_duration_seconds_bucket` is provided as a histogram, with buckets in increments of 0.1 seconds up to 4 seconds.  It provides details of the total time taken for Vouch to obtain the execution configuration from the local or remote source.  There is also a companion metric `vouch_relay_execution_config_duration_seconds_count`, which is a simple count of the number of operations that have taken place.
 
+`vouch_relay_execution_config_total` provides the number of attempts to obtain the execution configuration.  It has a single label:
+
+  - `result` is `succeeded` if the execution configuration was obtained, or `failed` if it was not
+
+Vouch stops obtaining this execution configuration at the Gloas fork epoch, and does not start the block relay, so does not provide these metrics, if it starts at or after it.
+
 `vouch_relay_validator_registrations_duration_seconds_bucket` is provided as a histogram, with buckets in increments of 0.1 seconds up to 4 seconds.  It provides details of the total time taken for Vouch to serve validator registration requests from beacon nodes.  There is also a companion metric `vouch_relay_validator_registrations_duration_seconds_count`, which is a simple count of the number of operations that have taken place.
+
+## Builder configuration
+Builder configuration metrics provide information about obtaining the execution configuration that applies from Gloas, which is supplied under the `builderconfig` key.  They are provided if the chain schedules Gloas.
+
+`vouch_builderconfig_execution_config_duration_seconds_bucket` is provided as a histogram, with buckets in increments of 0.1 seconds up to 4 seconds.  It provides details of the total time taken for Vouch to obtain the execution configuration from the local or remote source.  There is also a companion metric `vouch_builderconfig_execution_config_duration_seconds_count`, which is a simple count of the number of operations that have taken place.
+
+`vouch_builderconfig_execution_config_total` provides the number of attempts to obtain the execution configuration.  It has a single label:
+
+  - `result` is `succeeded` if the execution configuration was obtained, or `failed` if it was not
 
 ## Sync Committee Verification
 

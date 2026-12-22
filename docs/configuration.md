@@ -126,7 +126,14 @@ submitter:
     # beacon-node-addresses are the addresses to which to submit beacon committee subscriptions.
     beacon-node-addresses: ['localhost:4000', 'localhost:5051', 'localhost:5052']
   proposal:
-    # beacon-node-addresses are the addresses to which to submit beacon block proposals.
+    # beacon-node-addresses are the addresses to which to submit beacon block proposals.  When a
+    # builder wins a Gloas proposal through the Builder API, each of these nodes receives the
+    # builder's URL in the Eth-Builder-Url header, including any credentials in it, so it can
+    # forward the signed block to the builder.  The returned URL must be an absolute http(s) URL of
+    # at most 2048 bytes of printable ASCII without spaces, or no URL is sent, even when it equals a
+    # URL Vouch requested bids from.  When it equals a requested URL, Vouch sends it.  Otherwise
+    # Vouch sends the requested URL when exactly one distinct requested URL that passes the same
+    # check matches after normalising, and the returned URL if not.
     beacon-node-addresses: ['localhost:4000', 'localhost:5051', 'localhost:5052']
   proposalpreparation:
     # beacon-node-addresses are the addresses to which to submit beacon proposal preparations.
@@ -278,6 +285,9 @@ strategies:
     beacon-node-addresses: ['localhost:4000', 'localhost:5051', 'localhost:5052']
 
 # blockrelay provides information about working with local execution clients and remote relays for block proposals.
+# It applies until the Gloas fork.  A Vouch that starts at or after the Gloas fork epoch does not start the block relay,
+# and a Vouch that is running when the fork passes stops fetching this configuration and submitting validator
+# registrations at the fork epoch.  From Gloas the execution configuration comes from builderconfig, below.
 blockrelay:
   # config is a URL that contains the configuration file for carrying out auctions.  Each validator can have a different
   # set of relays, a different fee recipient, and a different gas limit if required.  Details about the format of this file
@@ -285,15 +295,17 @@ blockrelay:
   config:
     url: 'file:///home/vouch/config.json'
   # fallback-fee-recipient is used for validators that do not have a value provided by the configuration above.
+  # It is required, unless Vouch starts at or after the Gloas fork epoch.
   fallback-fee-recipient: '0x0000000000000000000000000000000000000001'
   # fallback-gas-limit is used for validators that do not have a value provided by the configuration above.
-  fallback-gas-limit: 30000000
+  # Defaults to 60000000.
+  fallback-gas-limit: 60000000
   # If log-results is true then the results of each block auction will be written to the logs.  Output will include each
   # participating relay, the bid provided, and if the bid was selected for use by Vouch.
   log-results: true
   # builder-configs contain specific configurations for different builders, with each builder defined by its public key.
   # They apply only to pre-Gloas relay auctions and have no effect from Gloas onwards.  They are unrelated to the
-  # top-level builderconfig key, which holds the Gloas ePBS fallbacks.
+  # top-level builderconfig key, which holds the Gloas execution configuration.
   # The base score for each bid is the value to the proposer, in wei.  The final score is calculated by adding
   # the 'offset' value for the specific builder, and then multiplying by the percentage of 'factor' value. For example,
   # if the base value is 1000, the offset is 10 and the factor is 110 then the final score is (1000+10)*110/100 = 1111.  If the
@@ -309,16 +321,54 @@ blockrelay:
       # With a factor of 0 bids from this builder will be ignored.
       factor: 0
 
-# builderconfig provides fallback Gloas ePBS values for validators that do not have them in the execution configuration.
-# Vouch sends these values to the beacon node, which runs the auction from Gloas onwards.  Despite the similar name it is
-# unrelated to blockrelay.builder-configs, which scores relay bids by builder public key before Gloas only.  Neither key
-# reads the other.
+# builderconfig provides the execution configuration from the Gloas fork: where to fetch it, and fallback values for
+# validators that do not have them in it.  It applies to every Gloas proposal, including those built by the local execution
+# client.  Despite the similar name it is unrelated to blockrelay.builder-configs, which scores relay bids by builder public key
+# before Gloas only.  Neither key reads the other.
+# fallback-fee-recipient and log-results take the value of the same key under blockrelay when they are not set here, and the
+# config keys take those of blockrelay.config as a block when none of them is set here, so a configuration that only has
+# blockrelay keys works unchanged.  The numeric fallback keys have defaults of
+# their own, and the timeout has none.  An empty value is a value: it does not take the blockrelay one.
+# Vouch learns whether the chain schedules Gloas when it starts, so restart it before the fork, once all its beacon nodes agree
+# on the schedule.
 builderconfig:
+  # config says where the execution configuration for Gloas is.  If none of its keys is set, all of blockrelay.config is used;
+  # if any is set, only those set here are used, never a mix with blockrelay.config, and url must be one of them.
+  # An empty URL means that there is no configuration to fetch, and only the fallback values apply.
+  config:
+    url: 'file:///home/vouch/gloas-config.json'
+    # client-cert and client-key are a pair: set both or neither.
+    client-cert: 'file:///home/vouch/certs/my-client.crt'
+    client-key: 'file:///home/vouch/certs/my-client.key'
+    # Vouch reads ca-cert only when it also reads a client certificate, so it has no effect without a client certificate
+    # and key.
+    ca-cert: 'file:///home/vouch/certs/ca.crt'
+  # timeout is one deadline for all the requests of a fetch of the execution configuration, including the first fetch that
+  # Vouch makes and waits for at startup.  It has no default: if it is not set a fetch has no deadline, and the top-level
+  # timeout is not used.  A timeout with nothing after it, or set to null, counts as not set.  If it is set it must be a positive
+  # duration with a unit, such as '5s', and Vouch refuses to start if it is not.
+  # A request that is still waiting at the deadline fails like any other: the first fetch then leaves only the fallback values,
+  # and a later one keeps the configuration that was fetched before.
+  # The deadline bounds a request only where majordomo, which makes the requests, honours the context of the request.  It does
+  # not bound the read of a client certificate from an http:// or https:// location, any read from asm:// or file://, or the
+  # lookup of the validating accounts before the first request, so these can hold the first fetch, and Vouch at startup, or a
+  # refresh, for as long as they take.  The "Execution configuration" document has the detail.
+  timeout: '5s'
+  # fallback-fee-recipient is used for validators that do not have a value provided by the configuration above.
+  # It is required when the chain schedules Gloas.  If it is not set, blockrelay.fallback-fee-recipient is used.
+  # If it differs from the blockrelay one, a block with a locally built payload in the first Gloas slot may still pay the
+  # blockrelay fee recipient; the "Execution configuration" document says how to avoid that.
+  fallback-fee-recipient: '0x0000000000000000000000000000000000000001'
+  # fallback-gas-limit is used for validators that do not have a value provided by the configuration above.
+  # Defaults to 200000000, and never takes the value of blockrelay.fallback-gas-limit.
+  fallback-gas-limit: 200000000
   # fallback-min-bid is the minimum P2P bid, in Gwei.  Defaults to 0.
   fallback-min-bid: 0
   # fallback-builder-boost-factor is the builder boost factor percentage.  Defaults to 100; 0 prefers the local build.
   # beaconblockproposer.builder-boost-factor is not used from Gloas onwards and is not a fallback for this value.
   fallback-builder-boost-factor: 100
+  # log-results is read from blockrelay.log-results if it is not set here.  It has no effect yet.
+  log-results: true
 
 # builderclient provides timeout configuration for builder/relay communication.
 # Vouch communicates with MEV-boost relays for validator registration, bid fetching, and block unblinding.
@@ -358,9 +408,10 @@ multiinstance:
     # themselves.  The higher this value is, the more likely it is that an inactive Vouch will miss a slot's worth of attestations
     # before becoming active.  The lower this value is, the more likely it is that multiple Vouch instances will consider
     # themselves as all active and potentially cause attestation failures.  If either of these situations is seen commonly then the
-    # value below may need to be changed accordingly.  The delay counts from the attestation deadline: controller.max-attestation-delay
-    # or a third of the slot before Gloas, ATTESTATION_DUE_BPS_GLOAS from Gloas.  Vouch refuses to start if the deadline plus this
-    # delay reaches the end of the slot, because a takeover attestation would then always be late.
+    # value below may need to be changed accordingly.  This delay starts when the attestation job runs or at the spec-derived
+    # attestation deadline, whichever is later.  The deadline is a third of the slot before Gloas and ATTESTATION_DUE_BPS_GLOAS
+    # from Gloas, with a quarter-slot fallback.  controller.max-attestation-delay does not override this deadline.
+    # Vouch refuses to start if this delay plus the spec-derived deadline for a current or scheduled fork reaches the end of the slot.
     attester-delay: '1s'
     # proposer-delay is the time for inactive Vouch instances to wait to see expected proposals prior to becoming active themselves.
     # The same caveats apply to this value as to the attester delay, however in general it is very unlikely that a Vouch instance
@@ -454,10 +505,12 @@ Modules levels are used for each module, overriding the global log level. The av
 - **attester** attesting to blocks
 - **beaconcommitteesubscriber** subscribing to beacon committees
 - **beaconblockproposer** proposing beacon blocks
+- **builderconfig** obtaining the execution configuration that applies from Gloas
 - **chaintime** calculations for time on the blockchain (start of slot, first slot in an epoch _etc._)
 - **controller** control of which jobs occur when
 - **graffiti** provision of graffiti for proposed blocks
 - **majordomo** accesss to secrets
+- **payloadattester** making payload attestations for payload timeliness committee duties
 - **scheduler** starting internal jobs such as proposing a block at the appropriate time
 - **signer** carries out signing activities
 - **strategies.attestationdata** decisions on how to obtain information from multiple beacon nodes
@@ -491,13 +544,15 @@ Vouch reads the chain specification from its beacon nodes at startup and derives
 
 ### Overriding the deadlines
 
-An option that is set replaces the derived deadline for slots before the Gloas fork only. Gloas slots ignore it. There is no way to set a Gloas deadline: an operator who set an earlier deadline on purpose, for example to give a slow or distributed signer more time, gets the later spec deadline from the first Gloas slot onwards. Vouch logs a warning at startup for each of these options that is set to a non-zero value.
+These options are unset by default. Leave an option unset or set it to `0` to keep the derived deadline. A nonzero value overrides the deadline for pre-Gloas slots only. From the first Gloas slot onward, Vouch ignores these overrides. There is no way to set a Gloas deadline: an operator who set an earlier deadline on purpose, for example to give a slow or distributed signer more time, gets the later spec deadline from the first Gloas slot onwards. Vouch logs a warning at startup for each of these options that is set to a non-zero value.
 
 A value must be a positive duration with a unit that is less than the slot duration, such as `2s`, or `0` to derive the deadline from the chain specification. Vouch refuses to start on any other value, including a number without a unit, a negative duration, or a duration at or past the end of the slot.
 
 ### controller.max-attestation-delay
 
-This is a deprecated duration parameter that applies to pre-Gloas slots only. It defaults to a third of the slot duration, `4s` on a 12-second slot. Gloas slots always use `ATTESTATION_DUE_BPS_GLOAS`, `3s` on a 12-second slot. It defines the maximum time that Vouch will wait from the start of a slot for a block before attesting on the basis that the slot is empty. With `multiinstance.style: static-delay`, an inactive instance also waits until this deadline plus `multiinstance.static-delay.attester-delay` before checking whether another instance has attested, so raising it delays takeover by the same amount. Vouch refuses to start if this deadline plus `attester-delay` reaches the slot duration. Gloas slots ignore it in both places.
+This is a deprecated duration parameter that applies to pre-Gloas slots only. It defaults to a third of the slot duration, `4s` on a 12-second slot. Gloas slots always use `ATTESTATION_DUE_BPS_GLOAS`, `3s` on a 12-second slot. It defines the maximum time that Vouch will wait from the start of a slot for a block before attesting on the basis that the slot is empty.
+
+This option does not override the spec-derived deadline used by `multiinstance.static-delay.attester-delay`.
 
 ### controller.attestation-aggregation-delay
 

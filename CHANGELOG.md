@@ -1,54 +1,66 @@
 dev:
-  - wait from the gloas attestation deadline on gloas slots in static-delay multi-instance, rather than from the pre-gloas one; align the pre-gloas deadline with the controller, including controller.max-attestation-delay, and refuse to start when gloas is scheduled and SLOT_DURATION_MS differs from SECONDS_PER_SLOT
-  - refuse to start static-delay multi-instance when the attestation deadline plus multiinstance.static-delay.attester-delay reaches the end of the slot, where a takeover attestation would always be late
-  - document strategies.attestationdata.combinedmajority.threshold, which is separate from strategies.attestationdata.majority.threshold, and that it counts nodes that agree on source, target and slot
-  - refuse to start when strategies.attestationdata.majority.threshold or strategies.attestationdata.combinedmajority.threshold is set but is not a non-negative integer, naming the key and the quoted value, instead of silently using 0; an unset or empty threshold is still 0, but a value such as 2.0, +2 or 0x2 in an environment variable, which viper read as 2, is now refused
-  - quote the value in the error for blockrelay.fallback-gas-limit, builderconfig.fallback-min-bid and builderconfig.fallback-builder-boost-factor when it is not a non-negative integer
-  - log the majority and combinedmajority attestation data thresholds at startup, and warn when there are several beacon nodes and the threshold is 0 or 1, which enforces no minimum
-  - fix the majority and combinedmajority attestation data strategies failing every request when the threshold is above a strict majority of the beacon nodes, such as 3 with 3 beacon nodes; they now wait for that many nodes to agree, up to the timeout
+  - document the separate combinedmajority attestation data threshold; see docs/configuration.md for details
+  - reject malformed attestation data thresholds at startup; see docs/configuration.md for details
+  - log attestation data thresholds and warn when thresholds of 0 or 1 enforce no minimum across multiple beacon nodes
+  - fix majority and combinedmajority attestation data thresholds above a strict majority
 
-1.14.0-alpha.2:
-  - update golang.org/x/net to v0.60.0 and build the Docker image with Go 1.26.10 to pick up HTTP/2, Range header and TLS denial-of-service fixes and a crypto/x509 fix; building now requires Go 1.26
-  - update go-eth2-client to v0.30.2
-  - deprecate controller.max-attestation-delay, controller.attestation-aggregation-delay, controller.max-sync-committee-message-delay and controller.sync-committee-aggregation-delay; they now apply to pre-gloas slots only, gloas slots always use the spec-derived deadlines with no way to set an earlier one, and each one set to a non-zero value logs a warning at startup
-  - refuse to start unless each of those four options is 0 or a positive duration with a unit that is less than the slot duration, such as 2s; viper previously read "abc" as 0, 4 as 4ns, and accepted negative durations and durations past the end of the slot
-  - add builderconfig.fallback-min-bid and builderconfig.fallback-builder-boost-factor, fallback gloas ePBS P2P values used when the execution configuration does not supply them, including with no configuration URL, no configuration loaded yet, or a version 1 configuration
-  - refuse to start when builderconfig.fallback-min-bid or builderconfig.fallback-builder-boost-factor is not a non-negative integer, instead of silently using 0
-  - name the key and the bad value when blockrelay.fallback-gas-limit is not a non-negative integer
-  - min_value no longer sets the gloas ePBS min_bid; a configuration with min_value but no ePBS min_bid logs a warning naming epbs_builder_config.min_bid once rather than on every fetch
-  - direct-builder entries may omit min_bid and builder_boost_factor, inheriting the P2P values resolved for the proposer being served
-  - add gloas self-build beacon block proposal path: request an ePBS proposal with its payload, sign the beacon block and matching execution payload envelope, then publish the block followed by its envelope
-  - refuse a self-build gloas proposal whose execution payload pays no fee recipient, before its envelope is signed
-  - extend the first and best beaconblockproposal strategies for ePBS proposals, rejecting malformed or payload-excluded responses when payload inclusion was requested
-  - route the simple beaconblockproposal style through the first strategy; beacon node clients that do not support ePBS proposals now fail at startup
-  - skip the relay auction under gloas and warn operators that their relay settings are ignored
-  - add eth2client.custom-spec-support to enable dynamic SSZ encoding and decoding for beacon nodes using a non-mainnet preset
-  - cache the hard fork schedule in chaintime; known-fork lookups are allocation-free and unknown forks trigger a coalesced refresh
-  - do not update execution chain head state from gloas blocks, as an execution payload bid carries no execution block number
+1.14.0-beta.3:
+  - rename "source" label to "builder_type" for vouch_beaconblockproposal_process_gloas_selections_total
+  - report a payload attestation no-data error on the last attempt as outcome "no_data", not "failed"; see docs/metrics/prometheus.md for details
+
+1.14.0-beta.2:
+  - add builderconfig.fallback-fee-recipient and builderconfig.log-results, each taking the blockrelay value when not set; log-results has no effect yet
+  - add builderconfig.config.url, builderconfig.config.client-cert, builderconfig.config.client-key and builderconfig.config.ca-cert, taken as a block: all from blockrelay.config when none is set, otherwise all from builderconfig.config, never mixed; the client certificate and key must be set together, and url must be set if any other of them is
+  - add builderconfig.fallback-gas-limit, defaulting to 200000000 and never taking the blockrelay value
+  - add builderconfig.timeout, one deadline for the requests of every fetch of the builderconfig execution configuration, including the first one that Vouch waits for at startup; it has no default, so without it, or with it null or without a value, a fetch has no deadline, as the relay fetch has none, and it takes neither a blockrelay value nor the top-level timeout; when set it must be a positive duration with a unit, such as 5s, or Vouch refuses to start; a request that is still waiting at the deadline fails like any other and is logged as a timeout, so the first fetch leaves only the fallbacks and a later one keeps the configuration fetched before; it bounds only the requests that majordomo makes with the context, so not the read of a client certificate from an http or https location, asm or file reads, nor the lookup of the validating accounts, which can still hold startup or a refresh
+  - read the execution configuration for gloas proposer preferences, builder preferences, ePBS builder configuration and proposal preparations from builderconfig
+  - change the default of blockrelay.fallback-gas-limit from 36000000 to 60000000; every validator registration is signed again once after the upgrade, as its content changes
+  - do not start the block relay when starting at or after the gloas fork epoch, and require blockrelay.fallback-fee-recipient only when it runs; require builderconfig.fallback-fee-recipient, set or inherited, when gloas is scheduled
+  - stop fetching the relay execution configuration and submitting validator registrations, including those forwarded by beacon nodes, from the gloas fork epoch; a running Vouch keeps the block relay listener open until it restarts
+  - restart Vouch before the gloas fork, once all its beacon nodes agree on the schedule: it reads the fork epoch once, at startup, so one started earlier does not fetch the builderconfig execution configuration, and does not stop the relay execution configuration fetch and validator registrations at the fork
+  - prepare proposals from the builderconfig execution configuration from the last slot before the gloas fork, with an extra preparation halfway through that slot
+  - do not count a 410 answer to proposal preparations from a beacon node as a failure
+  - print {"blockrelay":...,"builderconfig":...} from --proposer-config-check, leaving out the source Vouch does not use, and show gas_limit in each proposer configuration
+  - start only the execution configuration for --proposer-config-check, rather than the block relay with its listener, the signer and the cache
+  - name the key in fallback fee recipient errors
+  - add vouch_builderconfig_execution_config_total and vouch_builderconfig_execution_config_duration_seconds metrics
+  - log builderconfig execution configuration fetches as service executionconfig name builderconfig, with their own scheduler job "Fetch builderconfig execution configuration"; relay execution configuration fetches keep service blockrelay and the scheduler job "Fetch execution configuration"
+  - fix the block relay auction returning on error with the execution configuration lock held, and validator registrations reading the execution configuration without it
+  - fix Vouch refusing to start when a JSON configuration file sets blockrelay.fallback-gas-limit, builderconfig.fallback-gas-limit or builderconfig.fallback-min-bid to a million or more
+
+1.14.0-beta.1:
+  - add gloas (ePBS) support
+  - add gloas self-build beacon block proposal path: request an ePBS proposal with its payload, sign the beacon block and execution payload envelope, publish the block then the envelope
+  - accept the beacon node's gloas auction result, signing and publishing only the block when a builder won
+  - support ePBS proposals in the simple, first and best beaconblockproposal strategies; simple continues to use the multiclient. At startup Vouch checks the Go client interface, not the beacon node's ePBS proposal endpoint
+  - skip the relay auction under gloas and warn that relay settings are ignored
+  - resolve gloas P2P and direct-builder policy from version 2 execution configuration (epbs_builder_config), signing slot-bound direct-builder authorizations
+  - add builderconfig.fallback-min-bid and builderconfig.fallback-builder-boost-factor, used when the execution configuration does not supply them
+  - warn when execution configuration min_value is ignored because there is no epbs_builder_config.min_bid
+  - echo the winning builder's Eth-Builder-Url to the beacon nodes when publishing a builder-won block
+  - add proposer preferences service, signing and publishing fee recipient and gas limit preferences to beacon nodes ahead of each proposal, driven by head_v2 dependent roots
+  - submit builder preferences, with each direct builder's max_execution_payment, to every node concurrently in the epoch before a proposal, reusing the signed request authorizations
+  - add payload timeliness committee duty, voting on whether the execution payload was revealed on time
+  - cast the payload timeliness vote on execution_payload_available events, with the payload attestation deadline as fallback
+  - add payloadattestationdata strategies (simple, first, majority) with strategies.payloadattestationdata options
+  - submit payload attestation messages through the immediate, multinode and null submitters
+  - create and submit gloas attestations and aggregates, preserving the payload vote and rejecting invalid gloas attestation indices
+  - derive the controller duty deadlines from the chain specification, per duty slot, retaining the legacy timing before gloas
+  - deprecate `controller.max-attestation-delay`, `controller.attestation-aggregation-delay`, `controller.max-sync-committee-message-delay`, and `controller.sync-committee-aggregation-delay`. Unset or `0` keeps the derived deadline. Nonzero values override it only for pre-Gloas slots.
+  - validate those options at startup, refusing negative values, values with no unit and values past the end of the slot
+  - wait from the gloas attestation deadline in static-delay multi-instance, and refuse to start when the deadline plus the attester delay passes the end of the slot or SLOT_DURATION_MS differs from SECONDS_PER_SLOT
+  - add eth2client.custom-spec-support for beacon nodes using a non-mainnet preset
+  - do not update execution chain head state from gloas blocks
   - report "builder" as a beacon block proposal source method
-  - preserve the beacon node's gloas payload vote in both the attestation signing root and the submitted attestation, rejecting an invalid vote before signing
-  - convert gloas aggregate attestations and signed aggregate-and-proof containers for aggregation and submission, rejecting a missing gloas arm before signing
-  - derive the four controller duty deadlines from the chain specification, choosing the pre-gloas or gloas deadline per duty from that duty's slot and retaining the legacy timing for pre-gloas networks
-  - default controller.max-attestation-delay, controller.attestation-aggregation-delay, controller.max-sync-committee-message-delay and controller.sync-committee-aggregation-delay to 0; the hardcoded defaults made the spec-derived deadlines unreachable
-  - add the payload timeliness committee duty: fetch PTC duties for the epoch, group each slot's validators into one job scheduled inside the gloas payload timing window, and vote on whether the slot's execution payload was revealed on time
-  - submit versioned payload attestations through the immediate, multinode and null submitters, batching signatures for validators that share a slot
-  - cast the payload timeliness vote on the first execution_payload_available event from the payload attestation data beacon nodes, keeping the payload attestation deadline as the fallback, and drop the 250ms delay after that deadline
-  - retry unavailable payload attestation data every 50ms for up to 500ms before giving up on the vote
-  - retry the payload timeliness vote at the attestation deadline when an early, event-triggered attempt fails before signing, such as when the payload attestation data beacon nodes disagree
-  - log and count a payload timeliness vote failure before signing only on the deadline attempt, and trace every payload attestation data request and attempt with its error
-  - report missing payload attestation data from the first and majority strategies when a beacon node has no data yet, including below the majority threshold and when the strategy times out, so the payload attester retries it
-  - obtain payload attestation data from a dedicated multiclient (the 'simple' style), configurable with strategies.payloadattestationdata.beacon-node-addresses
-  - add first and majority payloadattestationdata strategies, selected with strategies.payloadattestationdata.style; the majority strategy breaks a tie in favour of the payload-present vote, rejects responses that disagree on the beacon block root, and proceeds with the responses received when the timeout fires rather than discarding them
-  - default strategies.payloadattestationdata.timeout to 1s, tighter than the global timeout because payload attestation data is due 75% of the way through the slot; the per-style timeouts and beacon-node-addresses inherit from it
-  - resolve Gloas P2P and direct-builder policy from version 2 execution configuration, sign slot-bound direct-builder authorization, and send the same non-nil BuilderConfig to each beacon node's auction
-  - accept the beacon node's gloas auction result: sign and publish only the block for a builder-backed result, and continue to publish the execution payload envelope for a self-built one
-  - log value_known on a gloas proposal selection, so a best selection made when no valid ePBS response reported a value is visible
-  - add gloas proposal observability: per-provider and final selection logs, correlated request, provider, selection and publication spans, client and client_version fields from a node version query at startup, and the vouch_beaconblockproposal_process_gloas_selections_total metric
-  - add the vouch_proposerpreferences_provider_events_total metric, and count proposer preferences signing refused for an unavailable domain as domain_unavailable rather than sign_failed
-  - replace configured beacon node endpoints in log output, gloas proposal spans and first strategy errors with their beacon-N position; client and strategy operation metrics keep the endpoint label
-  - update go-eth2-client to a gloas pseudo-version
-  - satisfy the attgo struct field order and comment capitalisation rules across services and strategies
-  - update golang.org/x/net to v0.60.0 and build the Docker image with Go 1.26.9 to pick up HTTP/2, Range header and TLS denial-of-service fixes; building now requires Go 1.26
+  - add gloas proposal, payload attestation and proposer preferences metrics, logs and traces
+  - replace beacon node endpoints with their beacon-N position in logs and spans
+  - log beacon node client and version at startup
+  - stop logging raw execution configuration responses at trace level
+  - fix attester check of validator indices length being off by one
+  - skip unchanged logging.timestamp.format to avoid racing with active loggers
+  - name the key and bad value when blockrelay.fallback-gas-limit is invalid
+  - update go-eth2-client to v0.30.4, dynamic-ssz to v1.4.0 and other dependencies
+  - update golang.org/x/net to v0.62.0 and build with Go 1.26.11 for denial-of-service fixes (CVE-2026-78661, CVE-2026-97054)
 
 1.13.1:
   - initialise sync committee verification metrics to 0

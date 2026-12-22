@@ -16,7 +16,6 @@ package standard
 import (
 	"context"
 	"sync"
-	"sync/atomic"
 
 	restdaemon "github.com/attestantio/go-block-relay/services/daemon/rest"
 	apiv1 "github.com/attestantio/go-builder-client/api/v1"
@@ -25,16 +24,16 @@ import (
 	"github.com/attestantio/go-eth2-client/spec/bellatrix"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/attestantio/vouch/services/accountmanager"
+	"github.com/attestantio/vouch/services/beaconblockproposer"
 	"github.com/attestantio/vouch/services/blockrelay"
-	v2 "github.com/attestantio/vouch/services/blockrelay/v2"
 	"github.com/attestantio/vouch/services/chaintime"
+	standardexecutionconfig "github.com/attestantio/vouch/services/executionconfig/standard"
 	"github.com/attestantio/vouch/services/metrics"
 	"github.com/attestantio/vouch/services/signer"
 	"github.com/attestantio/vouch/strategies/builderbid"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
 	zerologger "github.com/rs/zerolog/log"
-	"github.com/wealdtech/go-majordomo"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -46,16 +45,9 @@ type Service struct {
 	validatorsProvider                        consensusclient.ValidatorsProvider
 	validatingAccountsProvider                accountmanager.ValidatingAccountsProvider
 	builderBidProvider                        builderbid.Provider
-	majordomo                                 majordomo.Service
+	executionConfigProvider                   blockrelay.ExecutionConfigProvider
 	chainTime                                 chaintime.Service
-	configURL                                 string
 	fallbackFeeRecipient                      bellatrix.ExecutionAddress
-	fallbackGasLimit                          uint64
-	fallbackMinBid                            phase0.Gwei
-	fallbackBuilderBoostFactor                uint64
-	clientCertURL                             string
-	clientKeyURL                              string
-	caCertURL                                 string
 	validatorRegistrationSigner               signer.ValidatorRegistrationSigner
 	builderBidsCache                          map[string]map[string]*builderspec.VersionedSignedBuilderBid
 	latestValidatorRegistrations              map[phase0.BLSPubKey]phase0.Root
@@ -64,10 +56,6 @@ type Service struct {
 	logResults                                bool
 	releaseVersion                            string
 	builderConfigs                            map[phase0.BLSPubKey]*blockrelay.BuilderConfig
-	executionConfig                           blockrelay.ExecutionConfigurator
-	// minValueWarned is set while the loaded execution configuration has min_value without an ePBS min_bid,
-	// so the warning is logged once per change rather than on every fetch.
-	minValueWarned atomic.Bool
 	// controlledValidators is a map of validators that are controlled
 	// by Vouch.  Used when receiving registrations from beacon nodes to know
 	// which registrations to forward, and which to drop because we have already
@@ -75,14 +63,15 @@ type Service struct {
 	controlledValidators map[phase0.BLSPubKey]struct{}
 	activitySem          *semaphore.Weighted
 	// Needed only to create dummy VersionedSignedBuilderBid in cacheBid.
-	electraForkEpoch               phase0.Epoch
+	electraForkEpoch phase0.Epoch
+	// gloasForkEpoch is the epoch from which proposer preferences replace validator registrations.
+	gloasForkEpoch                 phase0.Epoch
 	builderBidsCacheMu             sync.RWMutex
 	latestValidatorRegistrationsMu sync.RWMutex
 	signedValidatorRegistrationsMu sync.RWMutex
 	// builderBidMu ensures that only one builder bid operation is actively talking to
 	// relays at a time.
 	builderBidMu           sync.Mutex
-	executionConfigMu      sync.RWMutex
 	controlledValidatorsMu sync.RWMutex
 }
 
@@ -103,20 +92,41 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 		return nil, errors.New("failed to register metrics")
 	}
 	electraForkEpoch := parameters.chainTime.HardForkEpoch(ctx, "ELECTRA_FORK_EPOCH")
+	gloasForkEpoch := parameters.chainTime.HardForkEpoch(ctx, "GLOAS_FORK_EPOCH")
+
+	// The block relay fetches the execution configuration for relay auctions, which Gloas ends.
+	executionConfigProvider, err := standardexecutionconfig.New(ctx,
+		standardexecutionconfig.WithLogLevel(parameters.logLevel),
+		standardexecutionconfig.WithName("relay"),
+		// The fetch keeps the log lines and the scheduler job that it had before it was a service of its own.
+		standardexecutionconfig.WithLogService("blockrelay"),
+		standardexecutionconfig.WithJobName("Fetch execution configuration"),
+		standardexecutionconfig.WithMonitor(parameters.monitor),
+		standardexecutionconfig.WithMajordomo(parameters.majordomo),
+		standardexecutionconfig.WithScheduler(parameters.scheduler),
+		standardexecutionconfig.WithChainTime(parameters.chainTime),
+		standardexecutionconfig.WithValidatingAccountsProvider(parameters.validatingAccountsProvider),
+		standardexecutionconfig.WithConfigURL(parameters.configURL),
+		standardexecutionconfig.WithClientCertURL(parameters.clientCertURL),
+		standardexecutionconfig.WithClientKeyURL(parameters.clientKeyURL),
+		standardexecutionconfig.WithCACertURL(parameters.caCertURL),
+		standardexecutionconfig.WithFallbacks(beaconblockproposer.Fallbacks{
+			FeeRecipient: parameters.fallbackFeeRecipient,
+			GasLimit:     parameters.fallbackGasLimit,
+			// The ePBS fallbacks apply from Gloas, which the block relay does not serve.
+			BuilderBoostFactor: beaconblockproposer.DefaultBuilderBoostFactor,
+		}),
+		standardexecutionconfig.WithActiveUntil(gloasForkEpoch),
+	)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to start execution configuration")
+	}
 
 	s := &Service{
 		log:                          log,
 		monitor:                      parameters.monitor,
-		majordomo:                    parameters.majordomo,
 		chainTime:                    parameters.chainTime,
-		configURL:                    parameters.configURL,
-		clientCertURL:                parameters.clientCertURL,
-		clientKeyURL:                 parameters.clientKeyURL,
-		caCertURL:                    parameters.caCertURL,
 		fallbackFeeRecipient:         parameters.fallbackFeeRecipient,
-		fallbackGasLimit:             parameters.fallbackGasLimit,
-		fallbackMinBid:               parameters.fallbackMinBid,
-		fallbackBuilderBoostFactor:   parameters.fallbackBuilderBoostFactor,
 		accountsProvider:             parameters.accountsProvider,
 		validatorsProvider:           parameters.validatorsProvider,
 		validatingAccountsProvider:   parameters.validatingAccountsProvider,
@@ -124,35 +134,23 @@ func New(ctx context.Context, params ...Parameter) (*Service, error) {
 		latestValidatorRegistrations: make(map[phase0.BLSPubKey]phase0.Root),
 		signedValidatorRegistrations: make(map[phase0.Root]*apiv1.SignedValidatorRegistration),
 		secondaryValidatorRegistrationsSubmitters: parameters.secondaryValidatorRegistrationsSubmitters,
-		logResults:           parameters.logResults,
-		releaseVersion:       parameters.releaseVersion,
-		builderBidsCache:     make(map[string]map[string]*builderspec.VersionedSignedBuilderBid),
-		executionConfig:      &v2.ExecutionConfig{Version: 2},
-		activitySem:          semaphore.NewWeighted(1),
-		builderBidProvider:   parameters.builderBidProvider,
-		builderConfigs:       parameters.builderConfigs,
-		controlledValidators: make(map[phase0.BLSPubKey]struct{}),
-		electraForkEpoch:     electraForkEpoch,
+		logResults:              parameters.logResults,
+		releaseVersion:          parameters.releaseVersion,
+		builderBidsCache:        make(map[string]map[string]*builderspec.VersionedSignedBuilderBid),
+		activitySem:             semaphore.NewWeighted(1),
+		builderBidProvider:      parameters.builderBidProvider,
+		executionConfigProvider: executionConfigProvider,
+		builderConfigs:          parameters.builderConfigs,
+		controlledValidators:    make(map[phase0.BLSPubKey]struct{}),
+		electraForkEpoch:        electraForkEpoch,
+		gloasForkEpoch:          gloasForkEpoch,
 	}
 
-	// Carry out initial fetch of execution configuration.
-	// Need to run this inline, as other modules need this information.
-	s.fetchExecutionConfig(ctx)
 	// Carry out initial submission of validator registrations.
 	// Can run this in a separate goroutine to avoid blocking.
 	go func(ctx context.Context) {
 		s.submitValidatorRegistrations(ctx)
 	}(ctx)
-
-	// Periodically fetch the execution configuration.
-	if err := parameters.scheduler.SchedulePeriodicJob(ctx,
-		"Fetch execution configuration",
-		"Fetch execution configuration",
-		s.fetchExecutionConfigRuntime,
-		s.fetchExecutionConfig,
-	); err != nil {
-		return nil, errors.Wrap(err, "failed to start execution config fetcher")
-	}
 
 	// Periodically submit the validator registrations.
 	if err := parameters.scheduler.SchedulePeriodicJob(ctx,

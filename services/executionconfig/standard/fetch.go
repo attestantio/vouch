@@ -26,8 +26,8 @@ import (
 	httpconfidant "github.com/wealdtech/go-majordomo/confidants/http"
 )
 
-// fetchExecutionConfigRuntime sets the runtime for the next execution configuration call.
-func (s *Service) fetchExecutionConfigRuntime(_ context.Context) (
+// fetchRuntime sets the runtime for the next execution configuration call.
+func (s *Service) fetchRuntime(_ context.Context) (
 	time.Time,
 	error,
 ) {
@@ -40,10 +40,14 @@ func (s *Service) fetchExecutionConfigRuntime(_ context.Context) (
 	return s.chainTime.StartOfEpoch(s.chainTime.CurrentEpoch() + 1).Add(time.Duration(offset) * time.Second), nil
 }
 
-// fetchExecutionConfig fetches the execution configuration.
-func (s *Service) fetchExecutionConfig(ctx context.Context) {
+// Fetch the execution configuration.  A failed fetch keeps the configuration already held.
+func (s *Service) fetch(ctx context.Context) {
 	started := time.Now()
 	epoch := s.chainTime.CurrentEpoch()
+	if epoch >= s.activeUntil {
+		s.log.Trace().Uint64("epoch", uint64(epoch)).Msg("No longer fetching; keeping current configuration")
+		return
+	}
 
 	// Fetch the validating accounts for the next epoch, to ensure that we capture any validators
 	// that are going to start proposing soon.
@@ -51,7 +55,7 @@ func (s *Service) fetchExecutionConfig(ctx context.Context) {
 	// epoch, however preparations linger for a couple of epochs after registration so this is safe.
 	accounts, err := s.validatingAccountsProvider.ValidatingAccountsForEpoch(ctx, epoch+1)
 	if err != nil {
-		monitorExecutionConfig(time.Since(started), false)
+		s.fetchMetrics.observe(time.Since(started), false)
 		s.log.Error().Err(err).Msg("Failed to obtain validating accounts; falling back")
 		return
 	}
@@ -71,21 +75,13 @@ func (s *Service) fetchExecutionConfig(ctx context.Context) {
 	if s.configURL == "" {
 		s.log.Trace().Msg("No config URL; using default configuration with fallback")
 	} else {
-		succeeded := true
-		// Obtain the execution configuration, handling errors appropriately.
-		executionConfig, err = s.obtainExecutionConfig(ctx, pubkeys)
-		if err != nil {
-			succeeded = false
-			s.log.Error().Str("config_url", s.configURL).Err(err).Msg("Failed to obtain execution configuration")
-			// Restore current execution configuration.
-			executionConfig = s.executionConfig
-		} else if executionConfig == nil {
-			succeeded = false
-			s.log.Error().Str("config_url", s.configURL).Msg("Obtained nil execution configuration")
-			// Restore current execution configuration.
-			executionConfig = s.executionConfig
+		fetched, fetchErr := s.obtain(ctx, pubkeys)
+		if fetchErr != nil {
+			s.log.Error().Str("config_url", s.configURL).Err(fetchErr).Msg("Failed to obtain execution configuration")
+		} else {
+			executionConfig = fetched
 		}
-		monitorExecutionConfig(time.Since(started), succeeded)
+		s.fetchMetrics.observe(time.Since(started), fetchErr == nil)
 	}
 
 	s.executionConfigMu.Lock()
@@ -95,13 +91,21 @@ func (s *Service) fetchExecutionConfig(ctx context.Context) {
 	s.log.Trace().Msg("Obtained configuration")
 }
 
-func (s *Service) obtainExecutionConfig(ctx context.Context,
+func (s *Service) obtain(ctx context.Context,
 	pubkeys []phase0.BLSPubKey,
 ) (
 	blockrelay.ExecutionConfigurator,
 	error,
 ) {
 	s.log.Trace().Msg("Obtaining execution configuration")
+
+	// The deadline is on the context that majordomo is given, so that the confidants that honour a context stop at it.
+	// Some do not: WithTimeout says which.
+	if s.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.timeout)
+		defer cancel()
+	}
 
 	var res []byte
 	var err error
@@ -113,19 +117,19 @@ func (s *Service) obtainExecutionConfig(ctx context.Context,
 		if s.clientCertURL != "" {
 			certPEMBlock, err := s.majordomo.Fetch(ctx, s.clientCertURL)
 			if err != nil {
-				return nil, errors.Wrap(err, "failed to obtain client certificate")
+				return nil, s.requestFailed(ctx, err, "failed to obtain client certificate")
 			}
 			ctx = context.WithValue(ctx, &httpconfidant.ClientCert{}, certPEMBlock)
 			keyPEMBlock, err := s.majordomo.Fetch(ctx, s.clientKeyURL)
 			if err != nil {
-				return nil, errors.Wrap(err, "failed to obtain client key")
+				return nil, s.requestFailed(ctx, err, "failed to obtain client key")
 			}
 			ctx = context.WithValue(ctx, &httpconfidant.ClientKey{}, keyPEMBlock)
 			var caPEMBlock []byte
 			if s.caCertURL != "" {
 				caPEMBlock, err = s.majordomo.Fetch(ctx, s.caCertURL)
 				if err != nil {
-					return nil, errors.Wrap(err, "failed to obtain client CA certificate")
+					return nil, s.requestFailed(ctx, err, "failed to obtain client CA certificate")
 				}
 				ctx = context.WithValue(ctx, &httpconfidant.CACert{}, caPEMBlock)
 			}
@@ -139,7 +143,7 @@ func (s *Service) obtainExecutionConfig(ctx context.Context,
 		res, err = s.majordomo.Fetch(ctx, s.configURL)
 	}
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to obtain execution configuration")
+		return nil, s.requestFailed(ctx, err, "failed to obtain execution configuration")
 	}
 
 	s.log.Trace().Msg("Received response")
@@ -153,6 +157,18 @@ func (s *Service) obtainExecutionConfig(ctx context.Context,
 	return executionConfig, nil
 }
 
+// requestFailed returns the error for a request of a fetch that failed with err.  If the request failed after the
+// fetch ran out of time the error says so, and keeps err: the HTTP confidant of majordomo gives every request that it
+// could not complete, a timeout among them, the error for a key that is not known, and a confidant that ignores the
+// context can fail for another reason once the time has passed.
+func (s *Service) requestFailed(ctx context.Context, err error, message string) error {
+	if s.timeout > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return errors.Wrapf(err, "%s: timed out after %v", message, s.timeout)
+	}
+
+	return errors.Wrap(err, message)
+}
+
 // minValueChecker is implemented by execution configurations that can carry min_value without an ePBS min_bid.
 type minValueChecker interface {
 	HasMinValueWithoutEPBSMinBid() bool
@@ -160,6 +176,9 @@ type minValueChecker interface {
 
 // warnIfMinValueIgnored warns when a loaded configuration starts to have min_value without an ePBS min_bid.
 func (s *Service) warnIfMinValueIgnored(executionConfig blockrelay.ExecutionConfigurator) {
+	if !s.warnMinValue {
+		return
+	}
 	checker, isChecker := executionConfig.(minValueChecker)
 	if !isChecker || !checker.HasMinValueWithoutEPBSMinBid() {
 		s.minValueWarned.Store(false)

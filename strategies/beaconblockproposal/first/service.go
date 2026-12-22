@@ -217,7 +217,7 @@ func (s *Service) EPBSProposal(ctx context.Context,
 	}
 
 	source := beaconblockproposal.EPBSProposalSource(response.Proposal, response.Metadata)
-	valueKnown := response.Proposal.Value() != nil
+	valueKnown := beaconblockproposal.EPBSProposalValue(response.Proposal) != nil
 	stableProvider := beaconblockproposer.StableProviderName(response.Provider)
 	proposalRootString := "unknown"
 	if proposalRoot, err := response.Proposal.Root(); err == nil {
@@ -243,14 +243,9 @@ func (s *Service) EPBSProposal(ctx context.Context,
 		Bool("deadline_reached", false)
 	beaconblockproposer.WithClientDetails(selectionEvent, response.Provider)
 	selectionEvent.Msg("ePBS proposal selection completed")
-	metadata := make(map[string]any, 3)
-	metadata[beaconblockproposer.MetadataStrategy] = "first"
-	metadata[beaconblockproposer.MetadataProvider] = stableProvider
-	metadata[beaconblockproposer.MetadataSource] = source
-
 	return &api.Response[*api.VersionedEPBSProposal]{
 		Data:     response.Proposal,
-		Metadata: metadata,
+		Metadata: beaconblockproposal.EPBSSelectionMetadata("first", stableProvider, response.Proposal, response.Metadata),
 	}, nil
 }
 

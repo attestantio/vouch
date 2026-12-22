@@ -41,6 +41,7 @@ type parameters struct {
 	randaoRevealSigner                signer.RANDAORevealSigner
 	beaconBlockSigner                 signer.BeaconBlockSigner
 	builderRequestAuthSigner          signer.BuilderRequestAuthSigner
+	builderPreferencesSubmitter       submitter.BuilderPreferencesSubmitter
 	executionPayloadEnvelopeSigner    signer.ExecutionPayloadEnvelopeSigner
 	blobSidecarSigner                 signer.BlobSidecarSigner
 	chainTime                         chaintime.Service
@@ -156,6 +157,14 @@ func WithBeaconBlockSigner(signer signer.BeaconBlockSigner) Parameter {
 func WithBuilderRequestAuthSigner(authSigner signer.BuilderRequestAuthSigner) Parameter {
 	return parameterFunc(func(p *parameters) {
 		p.builderRequestAuthSigner = authSigner
+	})
+}
+
+// WithBuilderPreferencesSubmitter sets the builder preferences submitter.  Without it no builder
+// preferences are published.
+func WithBuilderPreferencesSubmitter(builderPreferencesSubmitter submitter.BuilderPreferencesSubmitter) Parameter {
+	return parameterFunc(func(p *parameters) {
+		p.builderPreferencesSubmitter = builderPreferencesSubmitter
 	})
 }
 

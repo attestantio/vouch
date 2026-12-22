@@ -16,7 +16,6 @@ package blockrelay
 import (
 	"context"
 
-	"github.com/attestantio/go-eth2-client/spec/bellatrix"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/attestantio/vouch/services/beaconblockproposer"
 	e2wtypes "github.com/wealdtech/go-eth2-wallet-types/v2"
@@ -28,10 +27,7 @@ type ExecutionConfigurator interface {
 	ProposerConfig(ctx context.Context,
 		account e2wtypes.Account,
 		pubkey phase0.BLSPubKey,
-		fallbackFeeRecipient bellatrix.ExecutionAddress,
-		fallbackGasLimit uint64,
-		fallbackMinBid phase0.Gwei,
-		fallbackBuilderBoostFactor uint64,
+		fallbacks beaconblockproposer.Fallbacks,
 	) (
 		*beaconblockproposer.ProposerConfig,
 		error,
