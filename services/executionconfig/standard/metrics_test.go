@@ -29,7 +29,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// metricOf returns the metric of the family with the given labels, or nil if there is none.
+// metricOf returns the metric of the family whose labels are the given ones, or nil if there is none.
 func metricOf(t *testing.T, family string, labels map[string]string) *dto.Metric {
 	t.Helper()
 	families, err := prometheus.DefaultGatherer.Gather()
@@ -45,7 +45,7 @@ func metricOf(t *testing.T, family string, labels map[string]string) *dto.Metric
 					matched++
 				}
 			}
-			if matched == len(labels) {
+			if matched == len(labels) && len(metric.GetLabel()) == len(labels) {
 				return metric
 			}
 		}

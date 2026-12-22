@@ -541,7 +541,7 @@ func TestStartExecutionConfigFetcherFailure(t *testing.T) {
 
 // TestStartRelayConfigLogLevel shows that the fetcher that the check of a proposer configuration starts for the block
 // relay takes its log level from blockrelay.log-level, as the fetch of the running block relay does, and not from
-// relay.log-level, which only names the fetcher.
+// relay.log-level.
 func TestStartRelayConfigLogLevel(t *testing.T) {
 	tests := []struct {
 		name            string

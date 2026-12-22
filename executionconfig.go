@@ -344,7 +344,6 @@ func startRelayConfig(ctx context.Context,
 	error,
 ) {
 	return startExecutionConfigFetcher(ctx, "blockrelay", majordomo, monitor, scheduler, chainTime, accountManager, source, false,
-		standardexecutionconfig.WithLogLevel(util.LogLevel("blockrelay")),
 		standardexecutionconfig.WithLogService("blockrelay"),
 		standardexecutionconfig.WithJobName("Fetch execution configuration"),
 	)
