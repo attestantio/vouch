@@ -24,12 +24,13 @@ import (
 	"github.com/attestantio/vouch/services/executionconfig/standard"
 	prometheusmetrics "github.com/attestantio/vouch/services/metrics/prometheus"
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
 
-// counterValue returns the value of the "result" labelled counter in the family, or -1 if there is none.
-func counterValue(t *testing.T, family string, result string) float64 {
+// metricOf returns the metric of the family with the given labels, or nil if there is none.
+func metricOf(t *testing.T, family string, labels map[string]string) *dto.Metric {
 	t.Helper()
 	families, err := prometheus.DefaultGatherer.Gather()
 	require.NoError(t, err)
@@ -38,26 +39,38 @@ func counterValue(t *testing.T, family string, result string) float64 {
 			continue
 		}
 		for _, metric := range candidate.GetMetric() {
+			matched := 0
 			for _, label := range metric.GetLabel() {
-				if label.GetName() == "result" && label.GetValue() == result {
-					return metric.GetCounter().GetValue()
+				if value, exists := labels[label.GetName()]; exists && value == label.GetValue() {
+					matched++
 				}
+			}
+			if matched == len(labels) {
+				return metric
 			}
 		}
 	}
 
-	return -1
+	return nil
 }
 
-// timerCount returns the number of observations in the histogram family, or -1 if there is none.
-func timerCount(t *testing.T, family string) int64 {
+// counterValue returns the value of the counter of the config and result in the family, or -1 if there is none.
+func counterValue(t *testing.T, family string, config string, result string) float64 {
 	t.Helper()
-	families, err := prometheus.DefaultGatherer.Gather()
-	require.NoError(t, err)
-	for _, candidate := range families {
-		if candidate.GetName() == family {
-			return int64(candidate.GetMetric()[0].GetHistogram().GetSampleCount())
-		}
+	metric := metricOf(t, family, map[string]string{"config": config, "result": result})
+	if metric == nil {
+		return -1
+	}
+
+	return metric.GetCounter().GetValue()
+}
+
+// timerCount returns the number of observations of the config in the histogram family, or -1 if there is none.
+func timerCount(t *testing.T, family string, config string) int64 {
+	t.Helper()
+	metric := metricOf(t, family, map[string]string{"config": config})
+	if metric != nil {
+		return int64(metric.GetHistogram().GetSampleCount())
 	}
 
 	return -1
@@ -66,24 +79,25 @@ func timerCount(t *testing.T, family string) int64 {
 // The default registry outlives a test, so a run of a test finds what the runs before it in the same process left, as
 // with -count.  A test reads a metric as it grows from when it first looks at it, and not as it stands.
 
-// counterWatch is a "result" labelled counter that is read as it grows.
+// counterWatch is the counter of a config and result that is read as it grows.
 type counterWatch struct {
 	family string
+	config string
 	result string
 	start  float64
 }
 
 // watchCounter starts to watch the counter, as it stands now.  A counter that does not exist yet starts from zero.
-func watchCounter(t *testing.T, family string, result string) *counterWatch {
+func watchCounter(t *testing.T, family string, config string, result string) *counterWatch {
 	t.Helper()
 
-	return &counterWatch{family: family, result: result, start: max(counterValue(t, family, result), 0)}
+	return &counterWatch{family: family, config: config, result: result, start: max(counterValue(t, family, config, result), 0)}
 }
 
 // increase returns by how much the counter has grown since it was watched, or -1 if there is no such counter.
 func (w *counterWatch) increase(t *testing.T) float64 {
 	t.Helper()
-	value := counterValue(t, w.family, w.result)
+	value := counterValue(t, w.family, w.config, w.result)
 	if value < 0 {
 		return -1
 	}
@@ -91,23 +105,24 @@ func (w *counterWatch) increase(t *testing.T) float64 {
 	return value - w.start
 }
 
-// timerWatch is a timer that is read as it grows.
+// timerWatch is the timer of a config that is read as it grows.
 type timerWatch struct {
 	family string
+	config string
 	start  int64
 }
 
 // watchTimer starts to watch the timer, as it stands now.  A timer that does not exist yet starts from zero.
-func watchTimer(t *testing.T, family string) *timerWatch {
+func watchTimer(t *testing.T, family string, config string) *timerWatch {
 	t.Helper()
 
-	return &timerWatch{family: family, start: max(timerCount(t, family), 0)}
+	return &timerWatch{family: family, config: config, start: max(timerCount(t, family, config), 0)}
 }
 
 // increase returns by how many observations the timer has grown since it was watched, or -1 if there is no such timer.
 func (w *timerWatch) increase(t *testing.T) int64 {
 	t.Helper()
-	count := timerCount(t, w.family)
+	count := timerCount(t, w.family, w.config)
 	if count < 0 {
 		return -1
 	}
@@ -133,20 +148,23 @@ const (
 	relayDuration = "vouch_relay_execution_config_duration_seconds"
 )
 
-// TestMetricsSharedByInstances shows that the relay and builderconfig instances report into the one set of relay
-// metrics, and that there is no set for builderconfig.
+// TestMetricsSharedByInstances shows that the blockrelay and builderconfig instances report into the one set of relay
+// metrics, each under its own config label, and that there is no set for builderconfig.
 func TestMetricsSharedByInstances(t *testing.T) {
 	ctx := context.Background()
 	monitor := newPrometheusMonitor(t)
 	recorder := &recordingScheduler{}
-	succeeded := watchCounter(t, relayTotal, "succeeded")
-	failed := watchCounter(t, relayTotal, "failed")
-	timer := watchTimer(t, relayDuration)
+	relaySucceeded := watchCounter(t, relayTotal, "blockrelay", "succeeded")
+	relayFailed := watchCounter(t, relayTotal, "blockrelay", "failed")
+	relayTimer := watchTimer(t, relayDuration, "blockrelay")
+	builderSucceeded := watchCounter(t, relayTotal, "builderconfig", "succeeded")
+	builderFailed := watchCounter(t, relayTotal, "builderconfig", "failed")
+	builderTimer := watchTimer(t, relayDuration, "builderconfig")
 
 	relayMajordomo := newRecordingMajordomo()
 	relayMajordomo.respond(configURL, feeRecipient1)
 	relay := newGoodParams()
-	relay.name = "relay"
+	relay.name = "blockrelay"
 	relay.monitor = monitor
 	relay.majordomo = relayMajordomo
 	relay.scheduler = recorder
@@ -165,23 +183,27 @@ func TestMetricsSharedByInstances(t *testing.T) {
 	_, err = standard.New(ctx, builder.options()...)
 	require.NoError(t, err)
 
-	// Each instance has fetched once, the relay successfully and the builder configuration not.
-	require.InDelta(t, 1, succeeded.increase(t), 0)
-	require.InDelta(t, 1, failed.increase(t), 0)
-	require.EqualValues(t, 2, timer.increase(t))
+	// Each instance has fetched once, the block relay successfully and the builder configuration not.
+	require.InDelta(t, 1, relaySucceeded.increase(t), 0)
+	require.InDelta(t, 0, relayFailed.increase(t), 0)
+	require.EqualValues(t, 1, relayTimer.increase(t))
+	require.InDelta(t, 0, builderSucceeded.increase(t), 0)
+	require.InDelta(t, 1, builderFailed.increase(t), 0)
+	require.EqualValues(t, 1, builderTimer.increase(t))
 
-	// A later fetch of either instance counts into the same metrics.
+	// A later fetch counts under the config of the instance that made it.
 	recorder.job(t, "Fetch builderconfig execution configuration").job(ctx)
-	require.InDelta(t, 1, succeeded.increase(t), 0)
-	require.InDelta(t, 2, failed.increase(t), 0)
-	require.EqualValues(t, 3, timer.increase(t))
+	require.InDelta(t, 2, builderFailed.increase(t), 0)
+	require.EqualValues(t, 2, builderTimer.increase(t))
+	require.InDelta(t, 0, relayFailed.increase(t), 0)
+	require.EqualValues(t, 1, relayTimer.increase(t))
 
-	// A builderconfig fetch that succeeds counts as a success too.
+	// A builderconfig fetch that succeeds counts as a success of builderconfig.
 	builderMajordomo.respond(configURL, feeRecipient1)
 	recorder.job(t, "Fetch builderconfig execution configuration").job(ctx)
-	require.InDelta(t, 2, succeeded.increase(t), 0)
-	require.InDelta(t, 2, failed.increase(t), 0)
-	require.EqualValues(t, 4, timer.increase(t))
+	require.InDelta(t, 1, builderSucceeded.increase(t), 0)
+	require.EqualValues(t, 3, builderTimer.increase(t))
+	require.InDelta(t, 1, relaySucceeded.increase(t), 0)
 
 	families, err := prometheus.DefaultGatherer.Gather()
 	require.NoError(t, err)
@@ -226,9 +248,9 @@ func TestMetricsNullMonitor(t *testing.T) {
 	_, err := standard.New(ctx, prometheusParams.options()...)
 	require.NoError(t, err)
 
-	succeeded := watchCounter(t, relayTotal, "succeeded")
-	failed := watchCounter(t, relayTotal, "failed")
-	timer := watchTimer(t, relayDuration)
+	succeeded := watchCounter(t, relayTotal, prometheusParams.name, "succeeded")
+	failed := watchCounter(t, relayTotal, prometheusParams.name, "failed")
+	timer := watchTimer(t, relayDuration, prometheusParams.name)
 
 	majordomoSvc := newRecordingMajordomo()
 	majordomoSvc.respond(configURL, feeRecipient1)
@@ -249,8 +271,8 @@ func TestMetricsNullMonitor(t *testing.T) {
 func TestMetricsFailedAccounts(t *testing.T) {
 	ctx := context.Background()
 	monitor := newPrometheusMonitor(t)
-	failed := watchCounter(t, relayTotal, "failed")
-	succeeded := watchCounter(t, relayTotal, "succeeded")
+	failed := watchCounter(t, relayTotal, "builderconfig", "failed")
+	succeeded := watchCounter(t, relayTotal, "builderconfig", "succeeded")
 	accounts := newSwitchableAccounts()
 	accounts.setFailing(true)
 	params := newGoodParams()
@@ -273,16 +295,11 @@ func TestMetricsBuckets(t *testing.T) {
 	_, err := standard.New(context.Background(), params.options()...)
 	require.NoError(t, err)
 
-	families, err := prometheus.DefaultGatherer.Gather()
-	require.NoError(t, err)
+	metric := metricOf(t, relayDuration, map[string]string{"config": "builderconfig"})
+	require.NotNil(t, metric)
 	var bounds []float64
-	for _, family := range families {
-		if family.GetName() != relayDuration {
-			continue
-		}
-		for _, bucket := range family.GetMetric()[0].GetHistogram().GetBucket() {
-			bounds = append(bounds, bucket.GetUpperBound())
-		}
+	for _, bucket := range metric.GetHistogram().GetBucket() {
+		bounds = append(bounds, bucket.GetUpperBound())
 	}
 
 	expected := make([]float64, 40)

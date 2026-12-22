@@ -41,66 +41,90 @@ func gatherFamily(t *testing.T, registry *prometheus.Registry, name string) *dto
 	return nil
 }
 
-// resultValue returns the value of the "result" labelled counter in the registry, or -1 if there is none.
-func resultValue(t *testing.T, registry *prometheus.Registry, result string) float64 {
-	t.Helper()
-	family := gatherFamily(t, registry, testTotal)
+// labelled returns the metric of the family whose labels are the given ones, or nil if there is none.
+func labelled(family *dto.MetricFamily, labels map[string]string) *dto.Metric {
 	if family == nil {
-		return -1
+		return nil
 	}
 	for _, metric := range family.GetMetric() {
+		matched := 0
 		for _, label := range metric.GetLabel() {
-			if label.GetName() == "result" && label.GetValue() == result {
-				return metric.GetCounter().GetValue()
+			if value, exists := labels[label.GetName()]; exists && value == label.GetValue() {
+				matched++
 			}
+		}
+		if matched == len(labels) && len(metric.GetLabel()) == len(labels) {
+			return metric
 		}
 	}
 
-	return -1
+	return nil
 }
 
-// TestRegisterFetchMetricsStartsAtZero shows that both results are present, at zero, before any fetch.
+// resultValue returns the value of the counter of the config and result in the registry, or -1 if there is none.
+func resultValue(t *testing.T, registry *prometheus.Registry, config string, result string) float64 {
+	t.Helper()
+	metric := labelled(gatherFamily(t, registry, testTotal), map[string]string{"config": config, "result": result})
+	if metric == nil {
+		return -1
+	}
+
+	return metric.GetCounter().GetValue()
+}
+
+// sampleCount returns the number of observations of the config in the registry, or -1 if there is none.
+func sampleCount(t *testing.T, registry *prometheus.Registry, config string) int64 {
+	t.Helper()
+	metric := labelled(gatherFamily(t, registry, testDuration), map[string]string{"config": config})
+	if metric == nil {
+		return -1
+	}
+
+	return int64(metric.GetHistogram().GetSampleCount())
+}
+
+// TestRegisterFetchMetricsStartsAtZero shows that both results of the config, and its timer, are present at zero before
+// any fetch.
 func TestRegisterFetchMetricsStartsAtZero(t *testing.T) {
 	registry := prometheus.NewRegistry()
 
-	metrics, err := registerFetchMetrics(registry)
+	metrics, err := registerFetchMetrics(registry, "builderconfig")
 	require.NoError(t, err)
 	require.NotNil(t, metrics)
 
-	require.InDelta(t, 0, resultValue(t, registry, "succeeded"), 0)
-	require.InDelta(t, 0, resultValue(t, registry, "failed"), 0)
-	timer := gatherFamily(t, registry, testDuration)
-	require.NotNil(t, timer)
-	require.EqualValues(t, 0, timer.GetMetric()[0].GetHistogram().GetSampleCount())
+	require.InDelta(t, 0, resultValue(t, registry, "builderconfig", "succeeded"), 0)
+	require.InDelta(t, 0, resultValue(t, registry, "builderconfig", "failed"), 0)
+	require.EqualValues(t, 0, sampleCount(t, registry, "builderconfig"))
 }
 
 // TestRegisterFetchMetricsShared shows that a second registration shares the collectors of the first, rather than
-// failing to register.
+// failing to register, and counts under its own config.
 func TestRegisterFetchMetricsShared(t *testing.T) {
 	registry := prometheus.NewRegistry()
 
-	first, err := registerFetchMetrics(registry)
+	relay, err := registerFetchMetrics(registry, "blockrelay")
 	require.NoError(t, err)
-	second, err := registerFetchMetrics(registry)
+	builder, err := registerFetchMetrics(registry, "builderconfig")
 	require.NoError(t, err)
 
-	first.observe(time.Second, true)
-	second.observe(time.Second, false)
-	second.observe(time.Second, false)
+	relay.observe(time.Second, true)
+	builder.observe(time.Second, false)
+	builder.observe(time.Second, false)
 
-	require.InDelta(t, 1, resultValue(t, registry, "succeeded"), 0)
-	require.InDelta(t, 2, resultValue(t, registry, "failed"), 0)
-	timer := gatherFamily(t, registry, testDuration)
-	require.NotNil(t, timer)
-	require.EqualValues(t, 3, timer.GetMetric()[0].GetHistogram().GetSampleCount())
+	require.InDelta(t, 1, resultValue(t, registry, "blockrelay", "succeeded"), 0)
+	require.InDelta(t, 0, resultValue(t, registry, "blockrelay", "failed"), 0)
+	require.EqualValues(t, 1, sampleCount(t, registry, "blockrelay"))
+	require.InDelta(t, 0, resultValue(t, registry, "builderconfig", "succeeded"), 0)
+	require.InDelta(t, 2, resultValue(t, registry, "builderconfig", "failed"), 0)
+	require.EqualValues(t, 2, sampleCount(t, registry, "builderconfig"))
 }
 
 // TestRegisterFetchMetricsClash shows that metrics fail to register when others of the same name are registered
-// with a different description.
+// with a different description, such as the metrics without the config label.
 func TestRegisterFetchMetricsClash(t *testing.T) {
 	// The description that the metrics register with, so that each case breaks one thing of it.
 	scratch := prometheus.NewRegistry()
-	_, err := registerFetchMetrics(scratch)
+	_, err := registerFetchMetrics(scratch, "blockrelay")
 	require.NoError(t, err)
 	counterHelp := gatherFamily(t, scratch, testTotal).GetHelp()
 	timerHelp := gatherFamily(t, scratch, testDuration).GetHelp()
@@ -116,7 +140,7 @@ func TestRegisterFetchMetricsClash(t *testing.T) {
 				Subsystem: "relay_execution_config",
 				Name:      "total",
 				Help:      "Not the help of the execution configuration service",
-			}, []string{"result"}),
+			}, []string{"config", "result"}),
 		},
 		{
 			name: "CounterLabels",
@@ -125,25 +149,25 @@ func TestRegisterFetchMetricsClash(t *testing.T) {
 				Subsystem: "relay_execution_config",
 				Name:      "total",
 				Help:      counterHelp,
-			}, []string{"other"}),
+			}, []string{"result"}),
 		},
 		{
 			name: "TimerHelp",
-			collector: prometheus.NewHistogram(prometheus.HistogramOpts{
-				Namespace: "vouch",
-				Subsystem: "relay_execution_config",
-				Name:      "duration_seconds",
-				Help:      "Not the help of the execution configuration service",
-			}),
-		},
-		{
-			name: "TimerLabels",
 			collector: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 				Namespace: "vouch",
 				Subsystem: "relay_execution_config",
 				Name:      "duration_seconds",
+				Help:      "Not the help of the execution configuration service",
+			}, []string{"config"}),
+		},
+		{
+			name: "TimerLabels",
+			collector: prometheus.NewHistogram(prometheus.HistogramOpts{
+				Namespace: "vouch",
+				Subsystem: "relay_execution_config",
+				Name:      "duration_seconds",
 				Help:      timerHelp,
-			}, []string{"other"}),
+			}),
 		},
 	}
 
@@ -152,7 +176,7 @@ func TestRegisterFetchMetricsClash(t *testing.T) {
 			registry := prometheus.NewRegistry()
 			require.NoError(t, registry.Register(test.collector))
 
-			metrics, err := registerFetchMetrics(registry)
+			metrics, err := registerFetchMetrics(registry, "blockrelay")
 			require.ErrorContains(t, err, "a previously registered descriptor")
 			require.Nil(t, metrics)
 		})
