@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	neturl "net/url"
 	"strings"
 	"testing"
 
@@ -236,6 +237,20 @@ func TestEPBSBuilderDefaultAuthData(t *testing.T) {
 			require.Equal(t, test.authData, parsed.AuthData)
 		})
 	}
+
+	// With the legacy colon handling of net/url, a host such as builder.example:bad passes URL validation, and
+	// netip.ParseAddr is what rejects it.  The setting is process-wide, so this subtest must not run in parallel.
+	t.Run("LegacyColonHostIsInvalid", func(t *testing.T) {
+		t.Setenv("GODEBUG", "urlstrictcolons=0")
+		const rawURL = "https://builder.example:bad:443/"
+		// The parser must accept the URL and leave a colon in the host, or the check under test is not reached.
+		parsedURL, err := neturl.ParseRequestURI(rawURL)
+		require.NoError(t, err)
+		require.Equal(t, "builder.example:bad", parsedURL.Hostname())
+
+		var entry v2.EPBSBuilder
+		require.EqualError(t, json.Unmarshal(builder(rawURL, ""), &entry), "direct builder URL is invalid")
+	})
 
 	t.Run("OutputRedacted", func(t *testing.T) {
 		var parsed v2.EPBSBuilder
