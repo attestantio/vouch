@@ -25,8 +25,10 @@ import (
 	"github.com/attestantio/go-eth2-client/spec/gloas"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/attestantio/vouch/services/beaconblockproposer"
+	"github.com/attestantio/vouch/services/blockrelay"
 	"github.com/attestantio/vouch/testing/logger"
 	"github.com/attestantio/vouch/testutil"
+	"github.com/attestantio/vouch/util"
 	zerologger "github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -85,6 +87,47 @@ func TestBuilderConfigBindsAuthToEachDutySlot(t *testing.T) {
 	require.Equal(t, []phase0.Slot{1, 2}, signer.slots)
 }
 
+// TestBuilderConfigSignsDecodedAuthData follows a direct builder from its JSON to the signer: an omitted
+// auth_data reaches the signer as the bytes of the URL hostname, and an explicit one reaches it unchanged.
+func TestBuilderConfigSignsDecodedAuthData(t *testing.T) {
+	accounts, err := testutil.CreateTestWalletAndAccounts([]phase0.ValidatorIndex{1}, testutil.TestAccountKey)
+	require.NoError(t, err)
+	account := accounts[1]
+
+	tests := []struct {
+		name     string
+		authData string
+		expected []byte
+	}{
+		{name: "Omitted", expected: []byte("builder.example.com")},
+		{name: "Explicit", authData: `"auth_data":"0xdeadbeef",`, expected: []byte{0xde, 0xad, 0xbe, 0xef}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			input := fmt.Sprintf(`{"version":2,"epbs_builder_config":{"builders":[{"url":"HTTPS://Builder.Example.com:8443/bids?x=1",%s"builder_pubkeys":[],"max_execution_payment":"0"}]}}`, test.authData)
+			executionConfig, err := blockrelay.UnmarshalJSON([]byte(input))
+			require.NoError(t, err)
+			proposerConfig, err := executionConfig.ProposerConfig(context.Background(), account, util.ValidatorPubkey(account),
+				beaconblockproposer.Fallbacks{GasLimit: 30_000_000, BuilderBoostFactor: 100})
+			require.NoError(t, err)
+
+			signer := &recordingBuilderConfigSigner{}
+			service := &Service{
+				executionConfigProvider:  &builderConfigProvider{config: proposerConfig},
+				builderRequestAuthSigner: signer,
+			}
+			duty := beaconblockproposer.NewDuty(1, 0)
+			duty.SetAccount(account)
+			config, err := service.builderConfig(context.Background(), duty)
+			require.NoError(t, err)
+
+			require.Equal(t, [][]byte{test.expected}, signer.data)
+			require.Len(t, config.Builders, 1)
+			require.Equal(t, test.expected, config.Builders[0].Auth.Message.Data)
+		})
+	}
+}
+
 func TestBuilderConfigDropsDirectBuildersOnSigningFailure(t *testing.T) {
 	accounts, err := testutil.CreateTestWalletAndAccounts([]phase0.ValidatorIndex{1}, "0x25295f0d1d592a90b333e26e85149708208e9f8e8bc18f6c77bd62f8ad7a6866")
 	require.NoError(t, err)
@@ -131,12 +174,15 @@ func (s builderConfigSigner) SignBuilderRequestAuth(context.Context, e2wtypes.Ac
 	return phase0.BLSSignature{}, s.err
 }
 
+// recordingBuilderConfigSigner is not safe for concurrent signing, so a test that uses it has one builder.
 type recordingBuilderConfigSigner struct {
 	slots []phase0.Slot
+	data  [][]byte
 }
 
 func (s *recordingBuilderConfigSigner) SignBuilderRequestAuth(_ context.Context, _ e2wtypes.Account, auth *gloas.BuilderRequestAuth) (phase0.BLSSignature, error) {
 	s.slots = append(s.slots, auth.Slot)
+	s.data = append(s.data, append([]byte(nil), auth.Data...))
 	return phase0.BLSSignature{}, nil
 }
 
