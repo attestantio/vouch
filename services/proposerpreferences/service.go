@@ -41,7 +41,9 @@ const SimpleProvider = "simple"
 // ProviderReadiness reports whether a proposal provider has accepted a current preference.
 // Callers ask only about builder-backed proposals.
 type ProviderReadiness interface {
-	ProviderReady(provider string, proposalSlot phase0.Slot, validatorIndex phase0.ValidatorIndex) bool
+	// ReadyFeeRecipient returns the fee recipient of the current preference for a proposal duty,
+	// and whether provider has accepted that preference.
+	ReadyFeeRecipient(provider string, proposalSlot phase0.Slot, validatorIndex phase0.ValidatorIndex) (bellatrix.ExecutionAddress, bool)
 }
 
 // Publisher publishes proposer preferences.

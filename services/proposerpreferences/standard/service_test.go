@@ -87,7 +87,7 @@ func TestProviderReadyDoesNotWaitForPreferenceSubmission(t *testing.T) {
 
 	readyCh := make(chan bool, 1)
 	go func() {
-		readyCh <- service.ProviderReady("accepted", 64, 3)
+		readyCh <- providerReady(service, "accepted", 64, 3)
 	}()
 	select {
 	case ready := <-readyCh:
@@ -148,7 +148,7 @@ func TestPruneRetainsInFlightPreference(t *testing.T) {
 	close(submitter.release)
 	require.NoError(t, <-errCh)
 
-	require.True(t, service.ProviderReady("accepted", 64, 3))
+	require.True(t, providerReady(service, "accepted", 64, 3))
 	require.Len(t, signer.preferences, 1)
 }
 
@@ -166,8 +166,39 @@ func TestProviderReadyAfterAcceptedSubmission(t *testing.T) {
 
 	err = service.Publish(ctx, &proposerpreferences.Duty{DependentRoot: phase0.Root{0x01}, ProposalSlot: 64, ValidatorIndex: 3, Account: accounts[3], FeeRecipient: bellatrix.ExecutionAddress{0x02}, TargetGasLimit: 30_000_000})
 	require.NoError(t, err)
-	require.True(t, service.ProviderReady("accepted", 64, 3))
-	require.False(t, service.ProviderReady("rejected", 64, 3))
+	require.True(t, providerReady(service, "accepted", 64, 3))
+	require.False(t, providerReady(service, "rejected", 64, 3))
+}
+
+func TestReadyFeeRecipientIsThePublishedOne(t *testing.T) {
+	ctx := context.Background()
+	accounts, err := testutil.CreateTestWalletAndAccounts([]phase0.ValidatorIndex{3}, "0x25295f0d1d592a90b333e26e85149708208e9f8e8bc18f6c77bd62f8ad7a6866")
+	require.NoError(t, err)
+	service, err := standard.New(ctx,
+		standard.WithLogLevel(zerolog.Disabled),
+		standard.WithMonitor(nullmetrics.New()),
+		standard.WithSigner(&recordingSigner{signature: phase0.BLSSignature{0x01}}),
+		standard.WithSubmitter(&recordingSubmitter{outcomes: map[string]error{"accepted": nil}}),
+	)
+	require.NoError(t, err)
+	duty := &proposerpreferences.Duty{DependentRoot: phase0.Root{0x01}, ProposalSlot: 64, ValidatorIndex: 3, Account: accounts[3], FeeRecipient: bellatrix.ExecutionAddress{0x02}, TargetGasLimit: 30_000_000}
+	require.NoError(t, service.Publish(ctx, duty))
+
+	// A later config change is not re-signed for this duty, so bids must still pay the first address.
+	changed := *duty
+	changed.FeeRecipient = bellatrix.ExecutionAddress{0x03}
+	require.NoError(t, service.Publish(ctx, &changed))
+
+	feeRecipient, ready := service.ReadyFeeRecipient("accepted", 64, 3)
+	require.True(t, ready)
+	require.Equal(t, bellatrix.ExecutionAddress{0x02}, feeRecipient)
+	feeRecipient, ready = service.ReadyFeeRecipient(proposerpreferences.SimpleProvider, 64, 3)
+	require.True(t, ready)
+	require.Equal(t, bellatrix.ExecutionAddress{0x02}, feeRecipient)
+	_, ready = service.ReadyFeeRecipient("other", 64, 3)
+	require.False(t, ready)
+	_, ready = service.ReadyFeeRecipient("accepted", 65, 3)
+	require.False(t, ready)
 }
 
 func TestDependentRootChangeRejectsStalePreferenceReplay(t *testing.T) {
@@ -181,15 +212,15 @@ func TestDependentRootChangeRejectsStalePreferenceReplay(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.NoError(t, service.Publish(ctx, &proposerpreferences.Duty{DependentRoot: phase0.Root{0x01}, ProposalSlot: 64, ValidatorIndex: 3, Account: accounts[3], FeeRecipient: bellatrix.ExecutionAddress{0x02}, TargetGasLimit: 30_000_000}))
-	require.True(t, service.ProviderReady("accepted", 64, 3))
+	require.True(t, providerReady(service, "accepted", 64, 3))
 
 	service.UpdateDependentRoot(64, 95, phase0.Root{0x02})
 
-	require.False(t, service.ProviderReady("accepted", 64, 3))
+	require.False(t, providerReady(service, "accepted", 64, 3))
 	require.NoError(t, service.Publish(ctx, &proposerpreferences.Duty{DependentRoot: phase0.Root{0x01}, ProposalSlot: 64, ValidatorIndex: 3, Account: accounts[3], FeeRecipient: bellatrix.ExecutionAddress{0x02}, TargetGasLimit: 30_000_000}))
-	require.False(t, service.ProviderReady("accepted", 64, 3))
+	require.False(t, providerReady(service, "accepted", 64, 3))
 	require.NoError(t, service.Publish(ctx, &proposerpreferences.Duty{DependentRoot: phase0.Root{0x02}, ProposalSlot: 64, ValidatorIndex: 3, Account: accounts[3], FeeRecipient: bellatrix.ExecutionAddress{0x02}, TargetGasLimit: 30_000_000}))
-	require.True(t, service.ProviderReady("accepted", 64, 3))
+	require.True(t, providerReady(service, "accepted", 64, 3))
 }
 
 func TestDependentRootChangeKeepsInFlightStalePreferenceUnready(t *testing.T) {
@@ -214,7 +245,7 @@ func TestDependentRootChangeKeepsInFlightStalePreferenceUnready(t *testing.T) {
 	close(submitter.release)
 	require.NoError(t, <-errCh)
 
-	require.False(t, service.ProviderReady("accepted", 64, 3))
+	require.False(t, providerReady(service, "accepted", 64, 3))
 }
 
 func TestDependentRootRestoreKeepsAcceptedProviderReadyWhileRetryIsPending(t *testing.T) {
@@ -234,7 +265,7 @@ func TestDependentRootRestoreKeepsAcceptedProviderReadyWhileRetryIsPending(t *te
 	require.NoError(t, service.Publish(ctx, duty))
 
 	require.Len(t, submitter.preferences, 1)
-	require.True(t, service.ProviderReady("accepted", 96, 3))
+	require.True(t, providerReady(service, "accepted", 96, 3))
 }
 
 func TestSimpleProviderReadyAfterAllPreferencesAccepted(t *testing.T) {
@@ -250,7 +281,7 @@ func TestSimpleProviderReadyAfterAllPreferencesAccepted(t *testing.T) {
 
 	require.NoError(t, service.Publish(ctx, &proposerpreferences.Duty{DependentRoot: phase0.Root{0x01}, ProposalSlot: 64, ValidatorIndex: 3, Account: accounts[3], FeeRecipient: bellatrix.ExecutionAddress{0x02}, TargetGasLimit: 30_000_000}))
 
-	require.True(t, service.ProviderReady(proposerpreferences.SimpleProvider, 64, 3))
+	require.True(t, providerReady(service, proposerpreferences.SimpleProvider, 64, 3))
 }
 
 func TestSimpleProviderNotReadyAfterPartialAcceptance(t *testing.T) {
@@ -266,8 +297,8 @@ func TestSimpleProviderNotReadyAfterPartialAcceptance(t *testing.T) {
 
 	require.NoError(t, service.Publish(ctx, &proposerpreferences.Duty{DependentRoot: phase0.Root{0x01}, ProposalSlot: 64, ValidatorIndex: 3, Account: accounts[3], FeeRecipient: bellatrix.ExecutionAddress{0x02}, TargetGasLimit: 30_000_000}))
 
-	require.True(t, service.ProviderReady("one", 64, 3))
-	require.False(t, service.ProviderReady(proposerpreferences.SimpleProvider, 64, 3))
+	require.True(t, providerReady(service, "one", 64, 3))
+	require.False(t, providerReady(service, proposerpreferences.SimpleProvider, 64, 3))
 }
 
 func TestPruneDropsExpiredPreferences(t *testing.T) {
@@ -286,7 +317,7 @@ func TestPruneDropsExpiredPreferences(t *testing.T) {
 
 	pruner.Prune(65)
 
-	require.False(t, service.ProviderReady("accepted", 64, 3))
+	require.False(t, providerReady(service, "accepted", 64, 3))
 }
 
 func TestPublishRetriesRejectedProviderOncePerSlotUntilDutyStarts(t *testing.T) {
@@ -309,7 +340,7 @@ func TestPublishRetriesRejectedProviderOncePerSlotUntilDutyStarts(t *testing.T) 
 	duty.CurrentSlot = 66
 	require.NoError(t, service.Publish(ctx, duty))
 	require.Len(t, submitter.preferences, 3)
-	require.False(t, service.ProviderReady("node", 66, 3))
+	require.False(t, providerReady(service, "node", 66, 3))
 }
 
 func TestRouteMissingProviderIsProbedOncePerEpochAndRecovers(t *testing.T) {
@@ -332,11 +363,11 @@ func TestRouteMissingProviderIsProbedOncePerEpochAndRecovers(t *testing.T) {
 				require.NoError(t, service.Publish(ctx, duty))
 			}
 			require.Len(t, submitter.preferences, 1)
-			require.False(t, service.ProviderReady("node", 96, 3))
+			require.False(t, providerReady(service, "node", 96, 3))
 			duty.CurrentSlot, duty.CurrentEpoch = 64, 2
 			require.NoError(t, service.Publish(ctx, duty))
 			require.Len(t, submitter.preferences, 2)
-			require.True(t, service.ProviderReady("node", 96, 3))
+			require.True(t, providerReady(service, "node", 96, 3))
 			require.Equal(t, 1, countPreferenceLogs(capture, "Proposer preferences provider does not support submission route"))
 			require.Equal(t, 1, countPreferenceLogs(capture, "Proposer preferences provider recovered"))
 		})
@@ -370,7 +401,7 @@ func TestUnsupportedProviderSubmitsEachPendingPreferenceOncePerEpoch(t *testing.
 	second.CurrentSlot, second.CurrentEpoch = 64, 2
 	require.NoError(t, service.Publish(ctx, second))
 	require.Len(t, submitter.preferences, 4)
-	require.True(t, service.ProviderReady("node", 97, 3))
+	require.True(t, providerReady(service, "node", 97, 3))
 	require.Equal(t, 1, countPreferenceLogs(capture, "Proposer preferences provider does not support submission route"))
 	require.Equal(t, 1, countPreferenceLogs(capture, "Proposer preferences provider recovered"))
 }
@@ -398,11 +429,11 @@ func TestRecoveredProviderRetriesRouteMissingPreferenceNextSlot(t *testing.T) {
 	require.Error(t, service.Publish(ctx, first))
 	second.CurrentSlot, second.CurrentEpoch = 65, 2
 	require.NoError(t, service.Publish(ctx, second))
-	require.False(t, service.ProviderReady("node", 96, 3))
+	require.False(t, providerReady(service, "node", 96, 3))
 	first.CurrentSlot = 66
 	require.NoError(t, service.Publish(ctx, first))
 	require.Len(t, submitter.preferences, 5)
-	require.True(t, service.ProviderReady("node", 96, 3))
+	require.True(t, providerReady(service, "node", 96, 3))
 }
 
 func TestPublishRetriesOnlyRejectedProvider(t *testing.T) {
@@ -626,7 +657,7 @@ func TestFeeRecipientChangeUsesNewValueOnlyForUnsignedDuty(t *testing.T) {
 	}
 	require.Len(t, signer.preferences, 1)
 	require.Len(t, submitter.preferences, 1)
-	require.True(t, service.ProviderReady("node", 64, 3))
+	require.True(t, providerReady(service, "node", 64, 3))
 	require.NoError(t, service.Publish(ctx, &proposerpreferences.Duty{DependentRoot: phase0.Root{1}, ProposalSlot: 65, ValidatorIndex: 3, Account: accounts[3], FeeRecipient: bellatrix.ExecutionAddress{3}, TargetGasLimit: 30_000_000}))
 	require.Equal(t, bellatrix.ExecutionAddress{3}, signer.preferences[1].FeeRecipient)
 	service.FlushConfigChangeWarnings()
@@ -729,7 +760,7 @@ func TestPublishKeepsFirstSignedPreferenceWhenConfigChanges(t *testing.T) {
 
 	require.Len(t, signer.preferences, 1)
 	require.Len(t, submitter.preferences, 1)
-	require.True(t, service.ProviderReady("accepted", 64, 3))
+	require.True(t, providerReady(service, "accepted", 64, 3))
 }
 
 func TestPruneDuringSigningDoesNotRace(t *testing.T) {
@@ -760,7 +791,7 @@ func TestPruneDuringSigningDoesNotRace(t *testing.T) {
 
 	require.NoError(t, <-errCh)
 	<-pruned
-	require.True(t, service.ProviderReady("node", 65, 3))
+	require.True(t, providerReady(service, "node", 65, 3))
 }
 
 func TestSignFailureDoesNotPinConfigForLaterSignature(t *testing.T) {
@@ -771,13 +802,16 @@ func TestSignFailureDoesNotPinConfigForLaterSignature(t *testing.T) {
 	service, err := standard.New(ctx, standard.WithMonitor(nullmetrics.New()), standard.WithSigner(signer), standard.WithSubmitter(&recordingSubmitter{outcomes: map[string]error{"node": nil}}))
 	require.NoError(t, err)
 	require.Error(t, service.Publish(ctx, &proposerpreferences.Duty{DependentRoot: phase0.Root{1}, ProposalSlot: 64, ValidatorIndex: 3, Account: accounts[3], FeeRecipient: bellatrix.ExecutionAddress{2}, TargetGasLimit: 30_000_000}))
+	// The duty still names the abandoned preference, which was never published.
+	require.False(t, providerReady(service, "node", 64, 3))
+	require.False(t, providerReady(service, proposerpreferences.SimpleProvider, 64, 3))
 	signer.err = nil
 
 	require.NoError(t, service.Publish(ctx, &proposerpreferences.Duty{DependentRoot: phase0.Root{1}, ProposalSlot: 64, ValidatorIndex: 3, Account: accounts[3], FeeRecipient: bellatrix.ExecutionAddress{2}, TargetGasLimit: 31_000_000}))
 
 	require.Len(t, signer.preferences, 2)
 	require.Equal(t, uint64(31_000_000), signer.preferences[1].TargetGasLimit)
-	require.True(t, service.ProviderReady("node", 64, 3))
+	require.True(t, providerReady(service, "node", 64, 3))
 }
 
 func TestPublishRejectsMissingProviderOutcomes(t *testing.T) {
@@ -911,8 +945,8 @@ func TestProviderReadyRecordsBuilderBidRejection(t *testing.T) {
 	require.NoError(t, service.Publish(ctx, &proposerpreferences.Duty{DependentRoot: phase0.Root{0x01}, ProposalSlot: 64, ValidatorIndex: 3, Account: accounts[3], FeeRecipient: bellatrix.ExecutionAddress{0x02}, TargetGasLimit: 30_000_000}))
 	before := proposerPreferencesProviderEventCounts(t)
 
-	require.True(t, service.ProviderReady("ready", 64, 3))
-	require.False(t, service.ProviderReady("unready", 64, 3))
+	require.True(t, providerReady(service, "ready", 64, 3))
+	require.False(t, providerReady(service, "unready", 64, 3))
 
 	after := proposerPreferencesProviderEventCounts(t)
 	require.Equal(t, before[[2]string{"unready", "builder_bid_rejected"}]+1, after[[2]string{"unready", "builder_bid_rejected"}])
@@ -1037,4 +1071,10 @@ func (s *recordingSubmitter) SubmitProposerPreferences(_ context.Context,
 		return outcomes
 	}
 	return s.outcomes
+}
+
+func providerReady(service *standard.Service, provider string, slot phase0.Slot, index phase0.ValidatorIndex) bool {
+	_, ready := service.ReadyFeeRecipient(provider, slot, index)
+
+	return ready
 }
