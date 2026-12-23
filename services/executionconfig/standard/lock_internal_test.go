@@ -66,7 +66,7 @@ func TestProposerConfigReleasesTheConfiguration(t *testing.T) {
 			chainTime, _ := testutil.NewTestChainTime(ctx, t)
 			s, err := New(ctx,
 				WithLogLevel(zerolog.Disabled),
-				WithName("relay"),
+				WithName("blockrelay"),
 				WithMonitor(nullmetrics.New()),
 				WithMajordomo(staticMajordomo(test.config)),
 				WithScheduler(mockscheduler.New()),

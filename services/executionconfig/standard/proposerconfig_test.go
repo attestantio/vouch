@@ -154,7 +154,7 @@ func TestProposerConfig(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			capture := logger.NewLogCapture()
 			s, err := standard.New(ctx,
-				standard.WithName("relay"),
+				standard.WithName("blockrelay"),
 				standard.WithMonitor(nullmetrics.New()),
 				standard.WithMajordomo(majordomoSvc),
 				standard.WithScheduler(&recordingScheduler{}),

@@ -381,7 +381,7 @@ func TestStartExecutionConfigFetcher(t *testing.T) {
 			start: func(t *testing.T, ctx context.Context, majordomo *fetchRecorder, scheduler *jobRecorder, source *executionConfigSource) (blockrelay.ExecutionConfigProvider, error) {
 				return startRelayConfig(ctx, majordomo, nullmetrics.New(), scheduler, newTestChainTime(t), mockaccountmanager.NewValidatingAccountsProvider(), source)
 			},
-			fetcher: "relay",
+			fetcher: "blockrelay",
 			service: "blockrelay",
 			job:     "Fetch execution configuration",
 		},
@@ -541,7 +541,7 @@ func TestStartExecutionConfigFetcherFailure(t *testing.T) {
 
 // TestStartRelayConfigLogLevel shows that the fetcher that the check of a proposer configuration starts for the block
 // relay takes its log level from blockrelay.log-level, as the fetch of the running block relay does, and not from
-// relay.log-level, which only names the fetcher.
+// relay.log-level.
 func TestStartRelayConfigLogLevel(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -573,7 +573,7 @@ func TestStartRelayConfigLogLevel(t *testing.T) {
 				})
 			require.NoError(t, err)
 
-			require.Equal(t, test.logged, capture.HasLog(map[string]any{"service": "blockrelay", "name": "relay", "message": "Obtained configuration"}))
+			require.Equal(t, test.logged, capture.HasLog(map[string]any{"service": "blockrelay", "name": "blockrelay", "message": "Obtained configuration"}))
 		})
 	}
 }
@@ -640,7 +640,7 @@ func TestStartExecutionConfigFetchersLabels(t *testing.T) {
 
 	require.Equal(t, []string{"Fetch execution configuration", "Fetch builderconfig execution configuration"}, jobs.names)
 	require.Equal(t, jobs.names, jobs.classes)
-	require.True(t, capture.HasLog(map[string]any{"service": "blockrelay", "impl": "standard", "name": "relay", "message": "Obtained configuration"}), "log lines of the block relay")
+	require.True(t, capture.HasLog(map[string]any{"service": "blockrelay", "impl": "standard", "name": "blockrelay", "message": "Obtained configuration"}), "log lines of the block relay")
 	require.True(t, capture.HasLog(map[string]any{"service": "executionconfig", "impl": "standard", "name": "builderconfig", "message": "Obtained configuration"}), "log lines of the builder configuration")
 }
 
@@ -658,7 +658,7 @@ func TestStartExecutionConfigFetchersFailure(t *testing.T) {
 		{
 			name:    "BlockRelay",
 			sources: &executionConfigSources{blockRelay: withoutFallback},
-			err:     "failed to start relay execution configuration: problem with parameters: no fallback fee recipient specified",
+			err:     "failed to start blockrelay execution configuration: problem with parameters: no fallback fee recipient specified",
 		},
 		{
 			name:    "BuilderConfig",

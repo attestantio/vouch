@@ -69,6 +69,7 @@ func TestExecutionConfigLabels(t *testing.T) {
 	require.True(t, capture.HasLog(map[string]any{
 		"service": "blockrelay",
 		"impl":    "standard",
+		"name":    "blockrelay",
 		"message": "Failed to obtain execution configuration",
 	}))
 	require.NotNil(t, recorder.job("Fetch execution configuration"), "job of the fetch")

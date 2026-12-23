@@ -21,39 +21,47 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// fetchMetrics holds the metrics of one service instance.  Each instance has its own, under a subsystem
-// derived from its name, so that instances never share a collector.
+// fetchMetrics holds the metrics of an instance's execution configuration fetches.  Every instance reports into the
+// same metrics, under the relay execution configuration subsystem, so that a consumer reads one metric before and
+// after the Gloas fork.  The config label, the name of the instance, tells the instances apart.
 type fetchMetrics struct {
 	counter *prometheus.CounterVec
-	timer   prometheus.Histogram
+	timer   prometheus.Observer
 }
 
-// newFetchMetrics creates and registers the metrics for the named instance.  It returns nil if the
-// monitor does not present prometheus metrics.
+// newFetchMetrics creates and registers the metrics, or takes the ones that another instance registered, for the
+// named instance.  It returns nil if the monitor does not present prometheus metrics.
 func newFetchMetrics(monitor metrics.Service, name string) (*fetchMetrics, error) {
 	if monitor.Presenter() != "prometheus" {
 		return nil, nil
 	}
 
-	subsystem := name + "_execution_config"
+	return registerFetchMetrics(prometheus.DefaultRegisterer, name)
+}
+
+// registerFetchMetrics registers the metrics with the registerer, for the given config, which is blockrelay or
+// builderconfig as WithName requires.  The metrics that are already registered with it are shared, as long as they
+// are described in the same way.
+func registerFetchMetrics(registerer prometheus.Registerer, config string) (*fetchMetrics, error) {
+	const subsystem = "relay_execution_config"
 	counter := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: "vouch",
 		Subsystem: subsystem,
 		Name:      "total",
 		Help:      "The number of execution configuration operations",
-	}, []string{"result"})
-	if err := prometheus.Register(counter); err != nil {
-		// A second instance of the same name shares the first one's collector.
+	}, []string{"config", "result"})
+	if err := registerer.Register(counter); err != nil {
+		// A second instance shares the first one's collector.
 		var alreadyRegisteredError prometheus.AlreadyRegisteredError
 		if !errors.As(err, &alreadyRegisteredError) {
 			return nil, err
 		}
 		counter = alreadyRegisteredError.ExistingCollector.(*prometheus.CounterVec)
 	}
-	counter.WithLabelValues("succeeded").Add(0)
-	counter.WithLabelValues("failed").Add(0)
+	counter.WithLabelValues(config, "succeeded").Add(0)
+	counter.WithLabelValues(config, "failed").Add(0)
 
-	timer := prometheus.NewHistogram(prometheus.HistogramOpts{
+	timer := prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Namespace: "vouch",
 		Subsystem: subsystem,
 		Name:      "duration_seconds",
@@ -64,16 +72,19 @@ func newFetchMetrics(monitor metrics.Service, name string) (*fetchMetrics, error
 			2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9, 3.0,
 			3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.0,
 		},
-	})
-	if err := prometheus.Register(timer); err != nil {
+	}, []string{"config"})
+	if err := registerer.Register(timer); err != nil {
 		var alreadyRegisteredError prometheus.AlreadyRegisteredError
 		if !errors.As(err, &alreadyRegisteredError) {
 			return nil, err
 		}
-		timer = alreadyRegisteredError.ExistingCollector.(prometheus.Histogram)
+		timer = alreadyRegisteredError.ExistingCollector.(*prometheus.HistogramVec)
 	}
 
-	return &fetchMetrics{counter: counter, timer: timer}, nil
+	return &fetchMetrics{
+		counter: counter.MustCurryWith(prometheus.Labels{"config": config}),
+		timer:   timer.WithLabelValues(config),
+	}, nil
 }
 
 // Record an execution configuration operation.  Nothing is recorded without metrics.
