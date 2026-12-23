@@ -102,8 +102,8 @@ func WithValidatingAccountsProvider(provider accountmanager.ValidatingAccountsPr
 
 // WithName sets the name of this instance.  The name is in the instance's log lines, and in its scheduler job name
 // unless WithJobName sets one, so that several instances can run side by side.  The instances share their metrics, in
-// which the name is the value of the config label, so it must be blockrelay or builderconfig, the configuration
-// section that the instance reads.
+// which the name is the value of the config label, so it must be blockrelay or builderconfig: the execution
+// configuration that the instance fetches, whichever section its settings come from.
 func WithName(name string) Parameter {
 	return parameterFunc(func(p *parameters) {
 		p.name = name

@@ -180,13 +180,13 @@ There is also a companion metric `vouch_relay_auction_block_duration_seconds_cou
 Vouch learns whether the chain schedules Gloas when it starts, and the `config` series that these two metrics have follow from that:
 
   - on a chain that does not schedule Gloas, only `blockrelay`
-  - on a chain that schedules Gloas, with Vouch started before the fork epoch, both `blockrelay` and `builderconfig` until the fork epoch, and only `builderconfig` increases after it.  The `blockrelay` series stay, without increasing, until Vouch restarts
+  - on a chain that schedules Gloas, with Vouch started before the fork epoch, both `blockrelay` and `builderconfig`: Vouch fetches the `builderconfig` execution configuration from startup, and starts no `blockrelay` fetch from the fork epoch.  The `blockrelay` series then stay, without increasing, until Vouch restarts
   - with Vouch started at or after the fork epoch, only `builderconfig`, as Vouch does not start the block relay
 
 When using these metrics:
 
-  - to count both fetches of a Vouch, aggregate after the rate or increase of each series, for example `sum without (config) (increase(vouch_relay_execution_config_total[10m]))`
-  - an alert that keeps the `config` label fires once for each failing fetch
+  - to count both fetches of a Vouch for each result, aggregate after the rate or increase of each series, for example `sum without (config) (increase(vouch_relay_execution_config_total[10m]))`
+  - an alert that keeps the `config` label fires separately for `blockrelay` and `builderconfig` when both fail
   - a fetch with no configuration URL makes no request and is not counted, unless it fails to obtain the validating accounts, which counts as `failed`
 
 `vouch_relay_validator_registrations_duration_seconds_bucket` is provided as a histogram, with buckets in increments of 0.1 seconds up to 4 seconds.  It provides details of the total time taken for Vouch to serve validator registration requests from beacon nodes.  There is also a companion metric `vouch_relay_validator_registrations_duration_seconds_count`, which is a simple count of the number of operations that have taken place.
