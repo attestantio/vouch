@@ -1,4 +1,5 @@
 1.14.0-beta.3:
+  - do not subscribe to head_v2 events unless gloas is scheduled, so a beacon node that does not know the topic no longer rejects the head and block event stream
   - rename "source" label to "builder_type" for vouch_beaconblockproposal_process_gloas_selections_total
   - report a payload attestation no-data error on the last attempt as outcome "no_data", not "failed"; see docs/metrics/prometheus.md for details
 

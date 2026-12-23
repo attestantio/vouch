@@ -52,19 +52,55 @@ func TestNewSeedsProposerPreferencesDependentRoots(t *testing.T) {
 }
 
 func TestNewSubscribesToHeadV2OnlyForProposerPreferences(t *testing.T) {
-	disabled := &recordingEventsProvider{}
-	newProposerPreferencesController(t, disabled)
-	require.Equal(t, []string{"block", "head"}, disabled.opts.Topics)
-	require.Nil(t, disabled.opts.HeadV2Handler)
-
-	enabled := &recordingEventsProvider{}
-	newProposerPreferencesController(t, enabled,
+	ctx := context.Background()
+	gloasSpecProvider := &gloasSpecProvider{SpecProvider: &seedLookaheadSpecProvider{SpecProvider: mock.NewSpecProvider()}}
+	gloasChainTime, err := standardchaintime.New(ctx,
+		standardchaintime.WithLogLevel(zerolog.Disabled),
+		standardchaintime.WithGenesisProvider(mock.NewGenesisProvider(time.Now())),
+		standardchaintime.WithSpecProvider(gloasSpecProvider),
+	)
+	require.NoError(t, err)
+	gloas := []Parameter{WithSpecProvider(gloasSpecProvider), WithChainTimeService(gloasChainTime)}
+	proposerPreferences := []Parameter{
 		WithProposerDutiesV2Provider(&headEventProposerDutiesProvider{epochs: make(chan phase0.Epoch, 16)}),
 		WithProposerPreferences(&headEventProposerPreferences{duties: make(chan *proposerpreferences.Duty, 16)}),
 		WithExecutionConfigProvider(&recordingExecutionConfigProvider{}),
-	)
-	require.Equal(t, []string{"block", "head", "head_v2"}, enabled.opts.Topics)
-	require.NotNil(t, enabled.opts.HeadV2Handler)
+	}
+
+	tests := []struct {
+		name   string
+		params []Parameter
+		headV2 bool
+	}{
+		{
+			name:   "GloasProposerPreferences",
+			params: append(append([]Parameter{}, gloas...), proposerPreferences...),
+			headV2: true,
+		},
+		{
+			name:   "GloasNotScheduled",
+			params: proposerPreferences,
+		},
+		{
+			name:   "NoProposerPreferences",
+			params: gloas,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			events := &recordingEventsProvider{}
+			newProposerPreferencesController(t, events, test.params...)
+
+			if test.headV2 {
+				require.Equal(t, []string{"block", "head", "head_v2"}, events.opts.Topics)
+				require.NotNil(t, events.opts.HeadV2Handler)
+			} else {
+				require.Equal(t, []string{"block", "head"}, events.opts.Topics)
+				require.Nil(t, events.opts.HeadV2Handler)
+			}
+		})
+	}
 }
 
 func TestNewSubscribesToPayloadEventsOnlyForGloasPayloadAttestation(t *testing.T) {

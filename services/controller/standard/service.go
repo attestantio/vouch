@@ -132,9 +132,10 @@ func (s *Service) eventsOpts() *api.EventsOpts {
 		HeadHandler:  s.HandleHeadEvent,
 		BlockHandler: s.HandleBlockEvent,
 	}
-	// Only proposer preferences need head_v2.  A beacon node that does not know a topic rejects the
-	// whole stream, so asking for it otherwise would also lose head and block events.
-	if s.proposerPreferencesEnabled() {
+	// Only proposer preferences need head_v2, and none are published unless Gloas is scheduled.  A
+	// beacon node that does not know a topic rejects the whole stream, so asking for it otherwise would
+	// also lose head and block events.
+	if s.proposerPreferencesEnabled() && s.gloasForkEpoch != chaintime.FarFutureEpoch {
 		opts.Topics = append(opts.Topics, "head_v2")
 		opts.HeadV2Handler = s.HandleHeadV2Event
 	}
