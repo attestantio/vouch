@@ -177,7 +177,17 @@ There is also a companion metric `vouch_relay_auction_block_duration_seconds_cou
   - `config` is `blockrelay` for the fetch of the block relay, or `builderconfig` for the fetch of the execution configuration for Gloas, whose settings are supplied under the `builderconfig` key or inherited from `blockrelay`
   - `result` is `succeeded` if the execution configuration was obtained, or `failed` if it was not
 
-Vouch stops obtaining the block relay execution configuration at the Gloas fork epoch, and does not start the block relay if it starts at or after it.  If the chain schedules Gloas when Vouch starts, Vouch also obtains the execution configuration supplied under the `builderconfig` key from startup and counts it in these two metrics, so both fetches count, each under its own `config`, until the fork epoch, and only the `builderconfig` one after it.  A Vouch that is running when the fork passes keeps exporting its `blockrelay` series, which stop increasing; one that starts at or after the fork exports only `builderconfig`, and one on a chain that does not schedule Gloas only `blockrelay`.  To count both fetches of a Vouch, aggregate after the rate or increase of each series, for example `sum without (config) (increase(vouch_relay_execution_config_total[10m]))`.  An alert that keeps the `config` label fires once for each failing fetch.  A fetch with no configuration URL makes no request and is not counted, unless it fails to obtain the validating accounts, which counts as `failed`.
+Vouch learns whether the chain schedules Gloas when it starts, and the `config` series that these two metrics have follow from that:
+
+  - on a chain that does not schedule Gloas, only `blockrelay`
+  - on a chain that schedules Gloas, with Vouch started before the fork epoch, both `blockrelay` and `builderconfig` until the fork epoch, and only `builderconfig` increases after it.  The `blockrelay` series stay, without increasing, until Vouch restarts
+  - with Vouch started at or after the fork epoch, only `builderconfig`, as Vouch does not start the block relay
+
+When using these metrics:
+
+  - to count both fetches of a Vouch, aggregate after the rate or increase of each series, for example `sum without (config) (increase(vouch_relay_execution_config_total[10m]))`
+  - an alert that keeps the `config` label fires once for each failing fetch
+  - a fetch with no configuration URL makes no request and is not counted, unless it fails to obtain the validating accounts, which counts as `failed`
 
 `vouch_relay_validator_registrations_duration_seconds_bucket` is provided as a histogram, with buckets in increments of 0.1 seconds up to 4 seconds.  It provides details of the total time taken for Vouch to serve validator registration requests from beacon nodes.  There is also a companion metric `vouch_relay_validator_registrations_duration_seconds_count`, which is a simple count of the number of operations that have taken place.
 
