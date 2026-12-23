@@ -50,7 +50,7 @@ type goodParams struct {
 
 func newGoodParams() *goodParams {
 	return &goodParams{
-		name:      "relay",
+		name:      "blockrelay",
 		logLevel:  zerolog.Disabled,
 		monitor:   nullmetrics.New(),
 		majordomo: newRecordingMajordomo(),
@@ -89,7 +89,13 @@ func TestNew(t *testing.T) {
 		{
 			name:   "NameMissing",
 			adjust: func(p *goodParams) { p.name = "" },
-			err:    "problem with parameters: no name specified",
+			err:    "problem with parameters: name must be blockrelay or builderconfig",
+		},
+		{
+			// The name is the value of the config label of the shared metrics, so it is one of a closed set.
+			name:   "NameUnknown",
+			adjust: func(p *goodParams) { p.name = "relay" },
+			err:    "problem with parameters: name must be blockrelay or builderconfig",
 		},
 		{
 			name:   "MonitorMissing",

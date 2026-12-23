@@ -50,7 +50,7 @@ func TestLogService(t *testing.T) {
 			require.True(t, capture.HasLog(map[string]any{
 				"service": test.service,
 				"impl":    "standard",
-				"name":    "relay",
+				"name":    "blockrelay",
 				"message": "Failed to obtain execution configuration",
 			}))
 		})

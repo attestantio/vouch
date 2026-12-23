@@ -102,7 +102,8 @@ func WithValidatingAccountsProvider(provider accountmanager.ValidatingAccountsPr
 
 // WithName sets the name of this instance.  The name is in the instance's log lines, and in its scheduler job name
 // unless WithJobName sets one, so that several instances can run side by side.  The instances share their metrics, in
-// which the name is the value of the config label, so it should be the configuration section that the instance reads.
+// which the name is the value of the config label, so it must be blockrelay or builderconfig, the configuration
+// section that the instance reads.
 func WithName(name string) Parameter {
 	return parameterFunc(func(p *parameters) {
 		p.name = name
@@ -208,7 +209,7 @@ func (p *parameters) validate() error {
 		valid bool
 		err   string
 	}{
-		{p.name != "", "no name specified"},
+		{p.name == "blockrelay" || p.name == "builderconfig", "name must be blockrelay or builderconfig"},
 		{p.monitor != nil, "no monitor specified"},
 		{p.majordomo != nil, "no majordomo specified"},
 		{p.scheduler != nil, "no scheduler specified"},

@@ -77,7 +77,7 @@ func TestMinValueWarningOnlyWhenEnabled(t *testing.T) {
 	ctx := context.Background()
 	capture := logger.NewLogCapture()
 	recorder := &recordingScheduler{}
-	for name, warn := range map[string]bool{"relay": false, "builderconfig": true} {
+	for name, warn := range map[string]bool{"blockrelay": false, "builderconfig": true} {
 		majordomoSvc := newRecordingMajordomo()
 		majordomoSvc.respond(configURL, withMinValue)
 		params := newGoodParams()
@@ -91,5 +91,5 @@ func TestMinValueWarningOnlyWhenEnabled(t *testing.T) {
 	}
 
 	require.Equal(t, 1, warnings(capture, "builderconfig"))
-	require.Equal(t, 0, warnings(capture, "relay"))
+	require.Equal(t, 0, warnings(capture, "blockrelay"))
 }

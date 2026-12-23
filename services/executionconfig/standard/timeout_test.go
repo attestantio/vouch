@@ -251,7 +251,7 @@ func TestRefreshTimeout(t *testing.T) {
 
 		majordomoSvc.hang(httpsConfigURL)
 		started := time.Now()
-		recorder.job(t, "Fetch relay execution configuration").job(ctx)
+		recorder.job(t, "Fetch blockrelay execution configuration").job(ctx)
 
 		require.Equal(t, fetchTimeout, time.Since(started), "time taken by the refresh")
 		require.Equal(t, 2, majordomoSvc.requests(httpsConfigURL))
@@ -259,7 +259,7 @@ func TestRefreshTimeout(t *testing.T) {
 
 		// The next refresh is bounded afresh, and takes the configuration once the server answers.
 		majordomoSvc.respond(httpsConfigURL, feeRecipient2)
-		recorder.job(t, "Fetch relay execution configuration").job(ctx)
+		recorder.job(t, "Fetch blockrelay execution configuration").job(ctx)
 		require.Equal(t, byte(0x22), feeRecipientByte(t, s))
 	})
 }
@@ -281,7 +281,7 @@ func TestRefreshFailureAfterTimeout(t *testing.T) {
 		params.timeout = fetchTimeout
 		s, err := standard.New(ctx, params.options()...)
 		require.NoError(t, err)
-		refresh := recorder.job(t, "Fetch relay execution configuration").job
+		refresh := recorder.job(t, "Fetch blockrelay execution configuration").job
 
 		majordomoSvc.hang(httpsConfigURL)
 		refresh(ctx)

@@ -50,7 +50,7 @@ func feeRecipientByte(t *testing.T, s *standard.Service) byte {
 // own that the scheduler's metrics count apart from the others.
 func TestSchedulesOneJobPerInstance(t *testing.T) {
 	recorder := &recordingScheduler{}
-	for _, name := range []string{"relay", "builderconfig"} {
+	for _, name := range []string{"blockrelay", "builderconfig"} {
 		params := newGoodParams()
 		params.name = name
 		params.scheduler = recorder
@@ -58,7 +58,7 @@ func TestSchedulesOneJobPerInstance(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	require.Equal(t, []string{"Fetch relay execution configuration", "Fetch builderconfig execution configuration"}, recorder.names())
+	require.Equal(t, []string{"Fetch blockrelay execution configuration", "Fetch builderconfig execution configuration"}, recorder.names())
 	for _, name := range recorder.names() {
 		require.Equal(t, name, recorder.job(t, name).class)
 	}
@@ -107,7 +107,7 @@ func TestFetchRuntime(t *testing.T) {
 	_, err := standard.New(context.Background(), params.options()...)
 	require.NoError(t, err)
 
-	runtime, err := recorder.job(t, "Fetch relay execution configuration").runtime(context.Background())
+	runtime, err := recorder.job(t, "Fetch blockrelay execution configuration").runtime(context.Background())
 	require.NoError(t, err)
 	// Epoch 6 starts 2304 seconds after genesis.  An epoch lasts 384 seconds and a slot 12.
 	require.Equal(t, time.Unix(2304+96+6, 0), runtime)
@@ -131,7 +131,7 @@ func TestFetchStopsAtActiveUntil(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, byte(0x11), feeRecipientByte(t, s))
 	require.Equal(t, 1, majordomoSvc.requests(configURL))
-	refresh := recorder.job(t, "Fetch relay execution configuration").job
+	refresh := recorder.job(t, "Fetch blockrelay execution configuration").job
 
 	// The epoch before the one in which fetching ends still fetches.
 	majordomoSvc.respond(configURL, feeRecipient2)
@@ -167,7 +167,7 @@ func TestNoActiveUntilFetchesForever(t *testing.T) {
 
 	majordomoSvc.respond(configURL, feeRecipient2)
 	chainTime.setEpoch(phase0.Epoch(1) << 40)
-	recorder.job(t, "Fetch relay execution configuration").job(ctx)
+	recorder.job(t, "Fetch blockrelay execution configuration").job(ctx)
 	require.Equal(t, byte(0x22), feeRecipientByte(t, s))
 }
 
@@ -227,7 +227,7 @@ func TestFailedFetchKeepsConfiguration(t *testing.T) {
 			require.Equal(t, byte(0x11), feeRecipientByte(t, s))
 
 			test.damage(majordomoSvc, accounts)
-			recorder.job(t, "Fetch relay execution configuration").job(ctx)
+			recorder.job(t, "Fetch blockrelay execution configuration").job(ctx)
 
 			require.Equal(t, byte(0x11), feeRecipientByte(t, s))
 			require.True(t, capture.HasLog(map[string]any{"message": test.log, "level": "error", "error": test.err}), "%v", capture.Entries())
@@ -251,7 +251,7 @@ func TestFirstFailedFetchUsesFallbacks(t *testing.T) {
 	require.Equal(t, byte(0x01), feeRecipientByte(t, s))
 
 	majordomoSvc.respond(configURL, feeRecipient1)
-	recorder.job(t, "Fetch relay execution configuration").job(ctx)
+	recorder.job(t, "Fetch blockrelay execution configuration").job(ctx)
 	require.Equal(t, byte(0x11), feeRecipientByte(t, s))
 }
 
@@ -414,7 +414,7 @@ func TestProposerConfigDuringFetch(t *testing.T) {
 	params.configURL = configURL
 	s, err := standard.New(ctx, params.options()...)
 	require.NoError(t, err)
-	refresh := recorder.job(t, "Fetch relay execution configuration").job
+	refresh := recorder.job(t, "Fetch blockrelay execution configuration").job
 
 	var wg sync.WaitGroup
 	wg.Go(func() {

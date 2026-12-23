@@ -39,8 +39,9 @@ func newFetchMetrics(monitor metrics.Service, name string) (*fetchMetrics, error
 	return registerFetchMetrics(prometheus.DefaultRegisterer, name)
 }
 
-// registerFetchMetrics registers the metrics with the registerer, for the given config.  The metrics that are
-// already registered with it are shared, as long as they are described in the same way.
+// registerFetchMetrics registers the metrics with the registerer, for the given config, which is blockrelay or
+// builderconfig as WithName requires.  The metrics that are already registered with it are shared, as long as they
+// are described in the same way.
 func registerFetchMetrics(registerer prometheus.Registerer, config string) (*fetchMetrics, error) {
 	const subsystem = "relay_execution_config"
 	counter := prometheus.NewCounterVec(prometheus.CounterOpts{
