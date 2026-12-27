@@ -1,4 +1,5 @@
 1.14.0-beta.3:
+  - fail unblinding when no relay returns the block, rather than waiting for one indefinitely
   - rename "source" label to "builder_type" for vouch_beaconblockproposal_process_gloas_selections_total
   - report a payload attestation no-data error on the last attempt as outcome "no_data", not "failed"; see docs/metrics/prometheus.md for details
 

@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/attestantio/go-block-relay/services/blockauctioneer"
@@ -1151,8 +1152,12 @@ func (s *Service) unblindProposal(ctx context.Context,
 	sem := semaphore.NewWeighted(1)
 
 	respCh := make(chan *api.VersionedSignedProposal, 1)
+	var wg sync.WaitGroup
 	for _, provider := range providers {
+		wg.Add(1)
 		go func(ctx context.Context, provider builderclient.UnblindedProposalProvider, ch chan *api.VersionedSignedProposal) {
+			defer wg.Done()
+
 			log := s.log.With().Str("provider", provider.Address()).Logger()
 			log.Trace().Msg("Unblinding block with provider")
 
@@ -1205,12 +1210,21 @@ func (s *Service) unblindProposal(ctx context.Context,
 			ch <- signedProposalResponse.Data
 		}(ctx, provider, respCh)
 	}
+	// Close the channel once every provider has finished, so that we do not wait for a block that cannot arrive.
+	go func() {
+		wg.Wait()
+		close(respCh)
+	}()
 
 	select {
 	case <-ctx.Done():
 		s.log.Warn().Msg("Failed to obtain unblinded block")
 		return errors.New("failed to obtain unblinded block")
-	case signedBlock := <-respCh:
+	case signedBlock, ok := <-respCh:
+		if !ok {
+			s.log.Warn().Msg("Failed to obtain unblinded block")
+			return errors.New("failed to obtain unblinded block")
+		}
 		if e := s.log.Trace(); e.Enabled() {
 			data, err := json.Marshal(signedBlock)
 			if err == nil {
